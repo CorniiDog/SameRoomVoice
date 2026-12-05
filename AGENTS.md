@@ -217,6 +217,7 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Deliver our own signed native Windows recording endpoint and internal audio transport; no VB-CABLE dependency. See driver-specific checklist.
   - [x] Portable PCM32 transport with deterministic bit-exact, overflow, underrun and reset tests; 20,000 randomized operations passed.
   - [ ] WDK/PortCls WaveRT miniports, INF, endpoint identity, signing, native app routing and physical Windows verification.
+    - [ ] Build experimental pinned Microsoft SimpleAudioSample overlay with bounded render-to-capture PCM32 transport; verify WDK compilation, stream lifecycle, protected-content handling and DMA freshness. Do not install or release until validated.
     - [ ] Validate new native-only endpoint discovery and PCM32 output on Windows; UI no longer offers external cable playback/recording selection. Confirm device ancestry matching, physical input selection and safe default switching before accepting.
   - [ ] Deliver versioned Windows installer and uninstaller as part of the same signed distribution; verify clean install, upgrade, repair, failed-install rollback, complete removal and default-endpoint restoration.
     - [ ] Validate initial Inno Setup source and dedicated SetupAPI driver lifecycle helper on Windows; native signed payload and VM tests remain required.

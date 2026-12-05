@@ -54,3 +54,22 @@ jobs:
           path: SameRoomVoice-windows-x64.zip
           retention-days: 7
           if-no-files-found: error
+
+  native-driver-compile:
+    # A hosted runner can compile WDK code, but cannot establish real microphone quality.
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: microsoft/Windows-driver-samples
+          ref: bc620750290b6bd463a8168ade5e54255ab9cac7
+          path: upstream-wdk
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile experimental native WaveRT driver (no installation)
+        shell: pwsh
+        run: ./drivers/windows/virtual_microphone/wavert/build-driver.ps1 -UpstreamRoot upstream-wdk

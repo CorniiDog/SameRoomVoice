@@ -1,6 +1,6 @@
 # Windows installer and uninstaller
 
-Initial implementation; not yet compiled or executed on Windows. The native WDK driver, signed package, native-only app routing, and final signing process are not available yet. Do not distribute this as a working installer.
+Initial implementation; not yet compiled or executed on Windows. Experimental WDK overlay and native-only app routing source exist; signed driver package, release validation and final signing process are not available yet. Do not distribute this as a working installer.
 
 ## Layout
 

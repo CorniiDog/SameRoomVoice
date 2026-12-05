@@ -38,7 +38,7 @@ QAudioFormat inputFormatFor(const QAudioDevice& device) {
 QAudioFormat nativeOutputFormatFor(const QAudioDevice& device) {
     QAudioFormat format;
     format.setSampleRate(sampleRate);
-    format.setChannelCount(1);
+    format.setChannelCount(2);
     format.setSampleFormat(QAudioFormat::Int32);
     return device.isFormatSupported(format) ? format : QAudioFormat{};
 }
@@ -49,7 +49,7 @@ class AudioWorker final:public QObject {
 public:
  AudioWorker(Shared& sh,Engine* e):s(sh),owner(e){}
  void stop(){s.audioReady=false;if(timer){timer->stop();delete timer;timer=nullptr;}if(source){source->stop();delete source;source=nullptr;}if(sink){sink->stop();delete sink;sink=nullptr;}in=out=nullptr;pending.clear();writePending.clear();nextTime=0;}
- void start(QAudioDevice input,QAudioDevice output){stop();if(input.isNull()||output.isNull()||!isExternalCaptureEndpoint(input.id())||!isNativeRenderEndpoint(output.id())){emit owner->notice("Native endpoint or microphone could not be verified; audio remains stopped.");return;}inFmt=inputFormatFor(input);outFmt=nativeOutputFormatFor(output);if(!inFmt.isValid()||!outFmt.isValid()){emit owner->notice("48 kHz microphone input and native mono PCM32 output are required.");return;}
+ void start(QAudioDevice input,QAudioDevice output){stop();if(input.isNull()||output.isNull()||!isExternalCaptureEndpoint(input.id())||!isNativeRenderEndpoint(output.id())){emit owner->notice("Native endpoint or microphone could not be verified; audio remains stopped.");return;}inFmt=inputFormatFor(input);outFmt=nativeOutputFormatFor(output);if(!inFmt.isValid()||!outFmt.isValid()){emit owner->notice("48 kHz microphone input and native stereo PCM32 output are required.");return;}
   source=new QAudioSource(input,inFmt,this);sink=new QAudioSink(output,outFmt,this);source->setBufferSize(4*blockSize*inFmt.bytesPerFrame());sink->setBufferSize(4*blockSize*outFmt.bytesPerFrame());in=source->start();out=sink->start();if(!in||!out){stop();emit owner->notice("Could not open selected audio devices.");return;}s.audioReady=true;
   connect(in,&QIODevice::readyRead,this,[this]{capture();});timer=new QTimer(this);timer->setTimerType(Qt::PreciseTimer);timer->setInterval(3);connect(timer,&QTimer::timeout,this,[this]{capture();play();if(source->state()==QAudio::StoppedState||sink->state()==QAudio::StoppedState){s.audioReady=false;}});timer->start();}
  void capture(){if(!in||!s.audioReady)return;pending+=in->readAll();const int stride=inFmt.bytesPerFrame(),bytes=blockSize*stride;if(pending.size()>bytes*20){pending.remove(0,pending.size()-bytes*4);nextTime=0;++s.dropped;}const auto estimated=nowUs()-static_cast<std::int64_t>(pending.size()/stride)*1000000/sampleRate;if(!nextTime||std::llabs(nextTime-estimated)>100000)nextTime=estimated; // estimate capture clock from delivered buffers; not hardware timestamps
