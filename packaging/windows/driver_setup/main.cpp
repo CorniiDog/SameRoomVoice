@@ -221,6 +221,52 @@ bool uninstall(const fs::path& inf, const fs::path& journal) {
     return reboot;
 }
 
+void registerRootDevice(const wchar_t* className) {
+    DeviceSet devices(SetupDiCreateDeviceInfoList(&mediaClass, nullptr));
+    SP_DEVINFO_DATA device{};
+    device.cbSize = sizeof(device);
+    if (!SetupDiCreateDeviceInfoW(devices.handle, className, &mediaClass,
+            L"SameRoomVoice virtual audio", nullptr, DICD_GENERATE_ID, &device)) {
+        fail("Create native audio device");
+    }
+    if (!SetupDiSetDeviceRegistryPropertyW(devices.handle, &device, SPDRP_HARDWAREID,
+            reinterpret_cast<const BYTE*>(hardwareIds), sizeof(hardwareIds)) ||
+            !SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devices.handle, &device)) {
+        fail("Register native audio device");
+    }
+}
+
+bool repair(const fs::path& inf, const fs::path& journal) {
+    const auto published = readJournal(journal);
+    if (!identicalInf(inf, windowsInf(published))) {
+        throw std::runtime_error("Repair requires the exact installed driver package");
+    }
+    const auto devices = ownedDevices();
+    if (devices.size() > 1) {
+        throw std::runtime_error("Multiple owned device instances; manual recovery required");
+    }
+    if (devices.empty()) {
+        GUID guid{};
+        std::array<wchar_t, MAX_CLASS_NAME_LEN> name{};
+        if (!SetupDiGetINFClassW(inf.c_str(), &guid, name.data(),
+                static_cast<DWORD>(name.size()), nullptr) || !IsEqualGUID(guid, mediaClass)) {
+            throw std::runtime_error("Expected MEDIA-class native INF");
+        }
+        registerRootDevice(name.data());
+    }
+    BOOL reboot = FALSE;
+    // FORCE applies only to driver selection for the exact SRV hardware ID.
+    // It is never used to remove a package or bypass signature enforcement.
+    if (!UpdateDriverForPlugAndPlayDevicesW(nullptr, hardwareId, inf.c_str(),
+            INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &reboot)) {
+        fail("Repair owned native driver");
+    }
+    if (ownedDevices().size() != 1) {
+        throw std::runtime_error("Unexpected native device count after repair");
+    }
+    return reboot != FALSE;
+}
+
 bool install(const fs::path& inf, const fs::path& journal) {
     if (fs::exists(journal) || !ownedDevices().empty()) {
         throw std::runtime_error("An SRV device or installation journal already exists; uninstall first");
@@ -250,18 +296,7 @@ bool install(const fs::path& inf, const fs::path& journal) {
 
     try {
         writeJournal(journal, published);
-        DeviceSet devices(SetupDiCreateDeviceInfoList(&mediaClass, nullptr));
-        SP_DEVINFO_DATA device{};
-        device.cbSize = sizeof(device);
-        if (!SetupDiCreateDeviceInfoW(devices.handle, name.data(), &mediaClass,
-                L"SameRoomVoice virtual audio", nullptr, DICD_GENERATE_ID, &device)) {
-            fail("Create native audio device");
-        }
-        if (!SetupDiSetDeviceRegistryPropertyW(devices.handle, &device, SPDRP_HARDWAREID,
-                reinterpret_cast<const BYTE*>(hardwareIds), sizeof(hardwareIds)) ||
-                !SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devices.handle, &device)) {
-            fail("Register native audio device");
-        }
+        registerRootDevice(name.data());
         BOOL reboot = FALSE;
         if (!UpdateDriverForPlugAndPlayDevicesW(nullptr, hardwareId, inf.c_str(),
                 INSTALLFLAG_NONINTERACTIVE, &reboot)) {
@@ -289,7 +324,7 @@ bool install(const fs::path& inf, const fs::path& journal) {
 int wmain(int argc, wchar_t** argv) {
     try {
         if (argc != 4) {
-            std::cerr << "Usage: srv_driver_setup install|remove <INF> <journal>\n";
+            std::cerr << "Usage: srv_driver_setup install|repair|remove <INF> <journal>\n";
             return 2;
         }
         const auto inf = fs::absolute(argv[2]);
@@ -304,6 +339,8 @@ int wmain(int argc, wchar_t** argv) {
         bool reboot = false;
         if (command == L"install") {
             reboot = install(inf, journal);
+        } else if (command == L"repair") {
+            reboot = repair(inf, journal);
         } else if (command == L"remove") {
             reboot = uninstall(inf, journal);
         } else {

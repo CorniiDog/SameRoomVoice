@@ -40,3 +40,7 @@ Local GCC C++20 checks passed for PCM32 conversion (extrema, half scale, near fu
 ### Windows CI run 47568394602 (b064d6d)
 
 Desktop job completed successfully: Inno compiler-only fixture, MSVC Qt app and SetupAPI helper, CTest 3/3 (core, PCM ring and PCM conversion), and artifact upload. Native job failed: StampInf succeeded but DPVerifier tried x86\\InfVerif.dll (0x8007007E), and minwavertstream.cpp introduced user CRT header macro conflicts (C4083/C4005 under /WX). Change the MSBuild host to amd64 and compile the PCM ring using WDK LONG/SIZE_T without user CRT includes. No warning suppression or INF validation bypass. Native build and runtime validation remain pending.
+
+### Native driver compile success — 2026-12-05
+
+Actions run 47570983388 job 145833495530: amd64 MSBuild, WDK 10.0.28000.3231, INF validation, link and package build completed, 0 warnings and 0 errors. SameRoomVoiceAudio.sys was produced. No kernel load, audio endpoint or native installation test was performed. Later source adds default-role journaling, same-package repair/app upgrade, and an Inno lifecycle fixture; their verification is pending.

@@ -8,14 +8,24 @@
   #error OutputPath is required
 #endif
 
+#ifdef LifecycleFixture
+  #define ProductId "SameRoomVoice.CI.Fixture"
+  #define ProductName "SameRoomVoice CI Fixture"
+  #define RunName "SameRoomVoice.CI.Fixture"
+#else
+  #define ProductId "SameRoomVoice.Native"
+  #define ProductName "SameRoomVoice"
+  #define RunName "SameRoomVoice"
+#endif
+
 [Setup]
-AppId=SameRoomVoice.Native
-AppName=SameRoomVoice
+AppId={#ProductId}
+AppName={#ProductName}
 AppVersion={#AppVersion}
 AppPublisher=SameRoomVoice
-DefaultDirName={autopf}\SameRoomVoice
+DefaultDirName={autopf}\{#ProductName}
 DisableDirPage=yes
-DefaultGroupName=SameRoomVoice
+DefaultGroupName={#ProductName}
 DisableProgramGroupPage=yes
 OutputDir={#OutputPath}
 OutputBaseFilename=SameRoomVoice-Setup-{#AppVersion}-x64
@@ -29,7 +39,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=no
 RestartApplications=no
-SetupMutex=SameRoomVoice.Native.Setup
+SetupMutex={#ProductId}.Setup
 Uninstallable=yes
 
 [Tasks]
@@ -41,10 +51,10 @@ Source: "{#PayloadDir}\driver\SameRoomVoiceAudio.inf"; DestDir: "{app}\driver"; 
 Source: "{#PayloadDir}\driver\SameRoomVoiceAudio.sys"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "{#PayloadDir}\driver\SameRoomVoiceAudio.cat"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "{#PayloadDir}\srv_driver_setup.exe"; DestDir: "{app}\driver"; Flags: ignoreversion
-Source: "{tmp}\srv-driver-state.txt"; DestDir: "{app}\driver"; ExternalSize: 64; Flags: external ignoreversion
+Source: "{tmp}\srv-driver-state.txt"; DestDir: "{app}\driver"; ExternalSize: 64; Flags: external ignoreversion; Check: not ExistingInstall
 
 [Registry]
-Root: HKLM64; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "SameRoomVoice"; ValueData: """{app}\SameRoomVoice.exe"" --startup"; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKLM64; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#RunName}"; ValueData: """{app}\SameRoomVoice.exe"" --startup"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Icons]
 Name: "{group}\SameRoomVoice"; Filename: "{app}\SameRoomVoice.exe"
@@ -56,6 +66,7 @@ var
   InstallFinished: Boolean;
   DriverNeedsRestart: Boolean;
   RemoveNeedsRestart: Boolean;
+  ExistingInstall: Boolean;
 
 #ifdef CompileOnly
 function InitializeSetup: Boolean;
@@ -71,25 +82,56 @@ begin
     Directory, SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
+function EqualFile(const A, B: String): Boolean;
+begin
+  Result := FileExists(A) and FileExists(B);
+  if Result then
+    Result := GetSHA256OfFile(A) = GetSHA256OfFile(B);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
-  TempDirectory: String;
+  TempDirectory, InstalledDriver, PriorVersion, StartupValue: String;
+  OldVersion, NewVersion: Int64;
 begin
   Result := '';
   if DriverInstalled then
     Exit;
-  if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\SameRoomVoice')) <> 0 then
+  if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\{#ProductName}')) <> 0 then
   begin
-    Result := 'Native driver installation requires the protected default Program Files directory.';
+    Result := 'Native installation requires its protected default Program Files directory.';
     Exit;
   end;
-  if RegValueExists(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Run', 'SameRoomVoice') or
-     FileExists(ExpandConstant('{app}\SameRoomVoice.exe')) or
-     FileExists(ExpandConstant('{app}\driver\srv-driver-state.txt')) or
-     RegKeyExists(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\SameRoomVoice.Native_is1') then
+
+  ExistingInstall := RegKeyExists(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#ProductId}_is1');
+  if RegQueryStringValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#RunName}', StartupValue) then
   begin
-    Result := 'An existing SameRoomVoice installation was found. Exit and uninstall it first. In-place upgrade and repair are not yet supported.';
+    if not ExistingInstall or
+       (CompareText(StartupValue, '"' + ExpandConstant('{app}\SameRoomVoice.exe') + '" --startup') <> 0) then
+    begin
+      Result := 'An unexpected startup registration exists. Remove the old prototype or recover the installation first.';
+      Exit;
+    end;
+  end;
+  if ExistingInstall then
+  begin
+    if not RegQueryStringValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#ProductId}_is1', 'DisplayVersion', PriorVersion) or
+       not StrToVersion(PriorVersion, OldVersion) or not StrToVersion('{#AppVersion}', NewVersion) then
+    begin
+      Result := 'Could not verify the installed application version.';
+      Exit;
+    end;
+    if ComparePackedVersion(NewVersion, OldVersion) < 0 then
+    begin
+      Result := 'Downgrades require uninstalling the newer version first.';
+      Exit;
+    end;
+  end
+  else if FileExists(ExpandConstant('{app}\SameRoomVoice.exe')) or
+          FileExists(ExpandConstant('{app}\driver\srv-driver-state.txt')) then
+  begin
+    Result := 'An unregistered installation was found. Recover it before continuing.';
     Exit;
   end;
 
@@ -98,6 +140,32 @@ begin
   ExtractTemporaryFile('SameRoomVoiceAudio.inf');
   ExtractTemporaryFile('SameRoomVoiceAudio.sys');
   ExtractTemporaryFile('SameRoomVoiceAudio.cat');
+
+  if ExistingInstall then
+  begin
+    InstalledDriver := ExpandConstant('{app}\driver');
+    if not EqualFile(TempDirectory + '\SameRoomVoiceAudio.inf', InstalledDriver + '\SameRoomVoiceAudio.inf') or
+       not EqualFile(TempDirectory + '\SameRoomVoiceAudio.sys', InstalledDriver + '\SameRoomVoiceAudio.sys') or
+       not EqualFile(TempDirectory + '\SameRoomVoiceAudio.cat', InstalledDriver + '\SameRoomVoiceAudio.cat') or
+       not FileExists(InstalledDriver + '\srv-driver-state.txt') then
+    begin
+      Result := 'This setup changes the driver package or the installed package is incomplete. Use the previous uninstaller and then install this version. In-place driver replacement is not yet supported.';
+      Exit;
+    end;
+    if not DriverCommand('repair', TempDirectory, InstalledDriver + '\srv-driver-state.txt', Code) then
+    begin
+      Result := 'Could not start native driver repair.';
+      Exit;
+    end;
+    if (Code <> 0) and (Code <> 3010) then
+    begin
+      Result := 'Native driver repair failed. Close SameRoomVoice in all sessions and check SetupAPI logs.';
+      Exit;
+    end;
+    DriverInstalled := True;
+    DriverNeedsRestart := Code = 3010;
+    Exit;
+  end;
 
   if not DriverCommand('install', TempDirectory, TempDirectory + '\srv-driver-state.txt', Code) then
   begin
@@ -116,7 +184,11 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssDone then
+  begin
     InstallFinished := True;
+    if not WizardIsTaskSelected('autostart') then
+      RegDeleteValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#RunName}');
+  end;
 end;
 
 function NeedRestart: Boolean;
@@ -149,6 +221,12 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     Directory := ExpandConstant('{app}\driver');
+    if not Exec(ExpandConstant('{app}\SameRoomVoice.exe'), '--restore-defaults',
+        ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    begin
+      MsgBox('Could not restore recording defaults for this account. Exit SameRoomVoice and select a physical microphone in Windows Sound settings, then retry.', mbError, MB_OK);
+      Abort;
+    end;
     if not DriverCommand('remove', Directory, Directory + '\srv-driver-state.txt', Code) then
     begin
       MsgBox('Could not start native driver removal. Application files have not been removed.', mbError, MB_OK);

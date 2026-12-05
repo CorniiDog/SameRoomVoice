@@ -218,10 +218,13 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
   - [x] Portable normalized-float to PCM32 conversion: extrema, half scale, near full scale, tiny values, NaN and infinity passed local GCC C++20 tests (2026-12-05).
   - [x] Portable PCM32 transport with deterministic bit-exact, overflow, underrun and reset tests; 20,000 randomized operations passed.
   - [ ] WDK/PortCls WaveRT miniports, INF, endpoint identity, signing, native app routing and physical Windows verification.
-    - [ ] Build experimental pinned Microsoft SimpleAudioSample overlay with bounded render-to-capture PCM32 transport; verify WDK compilation, stream lifecycle, protected-content handling and DMA freshness. Do not install or release until validated.
-    - [ ] Validate new native-only endpoint discovery and PCM32 output on Windows; UI no longer offers external cable playback/recording selection. Confirm device ancestry matching, physical input selection and safe default switching before accepting.
+    - [x] WDK x64 build of pinned WaveRT overlay, INF validation and linker succeeded with 0 warnings/errors (run 47570983388, job 145833495530).
+    - [ ] Validate actual stream lifecycle, protected-content handling and DMA freshness in isolated Windows VM. Never release the compile-only driver.
+    - [ ] Validate native endpoint discovery and actual default switching in a Windows VM. Source implements stream-start acknowledgement, per-user journal, conditional startup reactivation and exit/failure/uninstall restoration; COM/runtime acceptance pending.
   - [ ] Deliver versioned Windows installer and uninstaller as part of the same signed distribution; verify clean install, upgrade, repair, failed-install rollback, complete removal and default-endpoint restoration.
-    - [ ] Validate initial Inno Setup source and dedicated SetupAPI driver lifecycle helper on Windows; native signed payload and VM tests remain required.
+    - [x] Windows CI run 47568394602: app and SetupAPI helper compile, CTest 3/3, installer syntax passes.
+    - [ ] CI fixture lifecycle regression (real install, app upgrade, repair, uninstall using inert helper); inspect actual run.
+    - [ ] Driver-changing in-place upgrade with recovery. Current source supports same-driver app upgrade/repair and clean uninstall/reinstall for a changed driver.
     - [ ] Verify default-enabled sign-in launch (tray-only), opt-out, separately configurable room auto-join, and uninstall removal of startup registration.
   - [ ] Validate transparent 48 kHz PCM path with no driver effects, avoid local PCM16 conversion, and measure raw quality and end-to-end latency.
 - [x] Compile initial Qt desktop and core with MSVC x64 (run 47561208923, main d016b1c); repeat for later revisions.
