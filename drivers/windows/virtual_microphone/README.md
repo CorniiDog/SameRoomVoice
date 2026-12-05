@@ -41,3 +41,7 @@ Preferred first implementation: a paired internal render endpoint and public cap
 ## Verification
 
 2026-12-05: compiled and ran PCM ring unit tests locally with GCC C++20 -O2 -Wall -Wextra -Wpedantic. Bit-exact PCM32, underflow silence, overflow accounting, reset and 20,000 randomized read/write operations against a reference queue passed. Header also compiled in freestanding mode with exceptions and RTTI disabled. This establishes portable transport behavior only, not WDK compilation or Windows driver operation.
+
+## Installer contract
+
+The installer expects a dedicated MEDIA-class root hardware ID `ROOT\\SAMEROOMVOICE` and a signed package named `SameRoomVoiceAudio.inf`, `SameRoomVoiceAudio.sys`, and `SameRoomVoiceAudio.cat`. Final INF models and endpoint identity must match this contract. The initial installer lifecycle helper is in `packaging/windows/driver_setup/`; it stages the package, registers the owned root device, and removes the owned device and journaled package without forcing deletion of a driver in use. No actual signed native payload exists yet. See the packaging README for remaining validation.

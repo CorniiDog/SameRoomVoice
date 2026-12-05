@@ -14,7 +14,7 @@ SameRoomVoice (SRV) is a Windows-first cooperative microphone isolation utility.
 - Discovery, heartbeats, audio and control payloads must be encrypted and authenticated from the first packet. Never add plaintext discovery as a convenience or silently downgrade encryption.
 - The virtual microphone must remain usable with zero peers, network loss, manual room disconnect, or an unavailable reference. Preserve local speech and favor safe passthrough over corrupt audio.
 - The user interface is a small Windows system-tray utility, not a dashboard. Connect/Disconnect controls room participation; zero peers and authentication/time warnings are informational and nonblocking. No extra proceed/confirmation button for absent peers.
-- Auto-connect on startup when configured. Current implementation starts at user sign-in; do not claim pre-login boot functionality.
+- The installer must enable application launch at Windows user sign-in by default, with an opt-out checkbox. Launch in the system tray without opening a window. Starting the app and joining a saved room are separate: only auto-join when the user explicitly enables it and has configured a room. Do not claim pre-login boot functionality.
 - Audio setup must detect whether SRV's recording endpoint is the system default. Auto configure uses the appropriate existing physical mic; Configure manually opens a dropdown and Select button for choosing the physical mic. Both configure the SRV endpoint for eConsole, eMultimedia and eCommunications. Never capture the SRV virtual mic as its own source.
 - Prefer a single multithreaded C++20 user-mode application, not several cooperating application processes. The signed OS audio driver is a separate platform component, not another SRV application process.
 - Future podcast/studio and optional offline learned-speaker suppression must reuse the core engine without burdening the initial gaming application.
@@ -169,8 +169,11 @@ Any installed SameRoomVoice component must have a supported removal path. The na
 - Make installation, repair, upgrade and uninstall idempotent and recoverable. Record completed installation steps, roll back partial failures, handle locked files and pending reboot transparently, and preserve the previous working version where practical.
 - Record previous default recording endpoints independently for console, multimedia and communications roles before changing them. On removal or failed setup, restore only roles still pointing at our endpoint, and only to still-valid prior endpoints. If restoration is unavailable, give the user a clear supported manual recovery path. Never overwrite a user's later manual choice.
 - Stop SRV audio/network workers and release handles before servicing the driver. Remove the owned virtual capture/render device instances and driver package through supported Windows mechanisms. Never delete unrelated drivers or force-remove packages used by another product. Verify the endpoints are gone or report that a reboot is required.
+- The default installation registers a machine-wide Windows Run entry for sign-in launch, with an optional unchecked-by-user installer task. Use the installed executable with --startup; uninstall removes the owned entry. Users may also disable launch in Windows Startup Apps. The app's separate room auto-join setting must not modify the installer-owned startup entry.
 - Remove our application binaries, shortcuts, uninstall registration, auto-start configuration and any SRV-created firewall rule. Offer a clear choice to retain or remove user settings and protected room credentials; default to removing credentials when requested to remove user data. No residual microphone transmission or background service after uninstall.
 - Support signed clean install, upgrade, repair, rollback and uninstall on a clean Windows VM, then repeat on physical Windows systems. Include negative tests (permission denial, interrupted install, missing endpoint, locked driver, repeated install/uninstall, changed default device). Record evidence before marking the installer or uninstaller complete.
+
+Installer source belongs in `packaging/windows/`; see its README for build inputs, safety gates, recovery limits and VM acceptance tests. Never package the current cable-dependent prototype as the native product.
 
 ## 8. Build, test and verification
 
@@ -215,6 +218,8 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
   - [x] Portable PCM32 transport with deterministic bit-exact, overflow, underrun and reset tests; 20,000 randomized operations passed.
   - [ ] WDK/PortCls WaveRT miniports, INF, endpoint identity, signing, native app routing and physical Windows verification.
   - [ ] Deliver versioned Windows installer and uninstaller as part of the same signed distribution; verify clean install, upgrade, repair, failed-install rollback, complete removal and default-endpoint restoration.
+    - [ ] Validate initial Inno Setup source and dedicated SetupAPI driver lifecycle helper on Windows; native signed payload and VM tests remain required.
+    - [ ] Verify default-enabled sign-in launch (tray-only), opt-out, separately configurable room auto-join, and uninstall removal of startup registration.
   - [ ] Validate transparent 48 kHz PCM path with no driver effects, avoid local PCM16 conversion, and measure raw quality and end-to-end latency.
 - [x] Compile initial Qt desktop and core with MSVC x64 (run 47561208923, main d016b1c); repeat for later revisions.
 - [ ] Verify CTest on Windows and downloadable ZIP with required Qt/OpenSSL runtime DLLs and plugins.

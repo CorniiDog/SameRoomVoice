@@ -16,6 +16,6 @@ class Tray final:public QObject {
  Engine engine_; QSettings settings_; QSystemTrayIcon tray_; QDialog panel_; QLineEdit* room_; QLabel *status_,*warning_,*audioStatus_; QPushButton *connect_,*generate_,*setup_; QCheckBox *startup_,*bypass_; QTimer refresh_; bool requested_=false; QString notice_; QAudioDevice physical_,cable_,virtualMic_;
  void refresh(); void toggle(); void setupAudio(bool manual); void restore(); void applyAudio(QAudioDevice,QAudioDevice,QAudioDevice); void showPanel(); void persistRoom();
 public:
- explicit Tray(QObject* parent=nullptr);
+ explicit Tray(bool startInTray = false, QObject* parent = nullptr);
 };
 }
