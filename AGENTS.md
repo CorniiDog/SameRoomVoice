@@ -24,7 +24,7 @@ At the initial v0.1 import:
 - Qt tray, networking, audio setup, DPAPI and sign-in startup are implemented but require Windows runtime validation.
 - Windows CI build #1 succeeded on main commit d016b1c ([run 47561208923](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47561208923)): MSVC/Qt compilation, CTest 1/1, packaging and artifact upload passed. This does not validate later revisions or runtime behavior.
 - VB-CABLE or another trusted matching virtual cable is a temporary external dependency. There is no custom signed SRV microphone driver yet.
-- NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction, GCC-PHAT, or robust simultaneous-speaker separation is implemented.
+- NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction or robust simultaneous-speaker separation is implemented. The development branch includes a standalone GCC-PHAT estimator; it is not yet connected to the live pipeline.
 - OpenSSL is the actual crypto dependency; the current protocol uses scrypt, HMAC-SHA256 epoch derivation and ChaCha20-Poly1305, not the earlier proposed Argon2id/HKDF/libsodium stack. Do not change the protocol or dependencies incidentally.
 - Qt and timeline containers currently allocate in audio paths. The application is not yet hard real-time. Existing resource guards include 8 filter references, 64 buffered streams, and 1024 recent sessions; these are not product-level membership limits.
 
@@ -212,11 +212,14 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Separate audio capture/output, networking, crypto, DSP pipeline and GUI into focused modules where appropriate; maintain portable tests.
 - [ ] Add hardware sample counters and stable capture timestamps; separate monotonic scheduling from UTC epochs.
 - [ ] Implement bounded per-peer sequence-aware jitter buffers, loss/reorder handling and stale-reference rejection.
+  - [x] Fixed-capacity per-session reference timeline with sequence/timestamp duplicate rejection, reordering, deadline closure and single-use consumption; portable regression passed (2026-12-05). Windows/LAN integration and adaptive jitter remain unverified.
 - [ ] Implement GCC-PHAT or equivalent delay estimation, confidence gating and fractional-sample alignment.
+  - [x] Standalone GCC-PHAT estimator with signed/subsample delay estimates and confidence rejection; deterministic portable tests passed (2026-12-05, source/test commit d77463e). Live speaker-dominance gating, tracking and fractional-delay correction remain pending.
 - [ ] Estimate independent microphone sampling-rate offsets; implement asynchronous resampling with drift regression tests.
 - [ ] Add modular ISynchronizer, IVoiceActivityDetector, IReferenceSelector and IPostProcessor contracts as implementations require them.
 - [ ] Implement robust double-talk/local-speaker protection, adaptation freeze/recovery and foreground/background or equivalent safe filter recalibration.
 - [ ] Avoid filter resets on brief packet gaps; smoothly crossfade reference changes and bypass transitions.
+  - [x] Filter-level bounded reference-gap retention, immediate stale-history clearing, expiry and capacity replacement; portable regression and speech benchmark passed (2026-12-05, see docs/TEST_RESULTS.md). Reference timeline added separately; removal crossfades remain pending.
 - [ ] Implement acoustic relevance-based dynamic reference selection; benchmark 2, 4, 8+ nodes without a hard room limit.
 - [ ] Evaluate PBFDAF for longer acoustic paths; compare NLMS, MWF, MVDR/DANSE candidates on overlapping and contaminated speech.
 - [ ] Add optional conservative residual suppression/limiter without damaging speech.

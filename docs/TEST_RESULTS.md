@@ -15,3 +15,20 @@ Two independent synthetic eSpeak voices, 24 seconds, 48 kHz mono PCM16. Local mi
 Local-only output level change: -0.001 dB. Positive error reduction means closer to the known clean local voice. The first continuously adapting version gave -3.75 dB error reduction during overlap (worse than input); the final prototype freezes adaptation after bounded calibration. This is a tradeoff, not proof of general robustness. See `speech_metrics.json` for numerical details. Re-run with other voices, independent clock offsets, room responses and real microphones before judging product viability.
 
 Not verified: Qt desktop compilation; real LAN multicast/discovery; Windows device switching; WDK driver; Windows binaries; actual sound quality in real rooms; end-to-end latency, CPU consumption, scalability, or robustness to drift. The synthetic result is one controlled scenario, not a statistically representative performance claim.
+
+## 2026-12-05 — reference-gap regression (fix/reference-gap-retention)
+
+Source/test revision: `025751f0331f5a04b6800eb99649864a705a6e16`. Local source blobs verified against GitHub (VoiceFilter.cpp, VoiceFilter.hpp, core_tests.cpp). Portable Linux Release build; commands:
+
+```sh
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+build/srv_tests
+python tools/speech_test.py build/srv_wav out/speech
+```
+
+The commands above use portable example paths for the tested local build, which was configured with `SRV_DESKTOP=OFF`. CTest: 1/1 passed (0.23 s). Added deterministic checks for a 30 ms missing-reference gap, unchanged local output during the gap, cancellation during post-gap double-talk with adaptation prohibited, expiration beyond the 100 ms hold, new-peer replacement under capacity pressure, and explicit reset. The existing core tests also passed. Repeated the original eSpeak synthetic test: peer-only 11.34 dB, overlapping speech 10.51 dB, local-only level change -0.001 dB (unchanged to reported precision). These are ideal-clock synthetic results, not a live LAN packet-loss benchmark. The network reference matcher, crossfades on peer removal, Windows runtime and physical-microphone tests remain pending.
+
+## 2026-12-05 — bounded reference timeline
+
+Source/test commit `73bcb45afede23baeaf7d92db42ba4b814680743`. Linux portable Release build (`SRV_DESKTOP=OFF`): `cmake --build build --parallel 2`, `ctest --test-dir build --output-on-failure`, and `build/srv_tests`. CTest 1/1 passed (0.19 s). New deterministic cases exercise out-of-order insertion, duplicate timestamp/sequence rejection, one-time consumption, late arrival after a missing deadline, heartbeat-induced sequence gaps, half-open window boundaries, bounded overflow, and nonmonotonic target rejection. All existing core checks passed. Remote source blob IDs match the locally tested timeline and test sources; the Qt integration was edited but not compiled. Live LAN, independent clocks, and Windows validation remain pending. The earlier eSpeak benchmark was not rerun for this scheduling-only change.

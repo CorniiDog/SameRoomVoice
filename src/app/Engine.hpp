@@ -9,7 +9,7 @@
 #include <memory>
 #include <thread>
 namespace srv {
-struct TimedFrame {std::uint64_t session=0; std::int64_t timeUs=0; Samples samples{};};
+struct TimedFrame {std::uint64_t session=0; std::int64_t timeUs=0; Samples samples{}; std::uint32_t sequence=0;};
 struct Shared {
  SpscQueue<TimedFrame,128> capture, transmit, receive, output;
  std::atomic<bool> joined{false}, audioReady{false};
