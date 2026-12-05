@@ -49,3 +49,7 @@ docs/             Architecture, protocol and verification evidence
 ## Limitations
 
 The fixed 40 ms scheduler exceeds the long-term 30 ms target alone. Frame-level wall-clock matching and bounded fractional correction do not yet solve independent clock drift. NLMS calibration remains conservative, and reference contamination may suppress the wanted speaker. At most 8 simultaneous filters and 64 buffered peers are selected by the current implementation. Hardware and LAN tests remain essential. Native driver runtime, driver-changing upgrade rollback, multi-user default restoration and production signing remain outstanding. See `AGENTS.md` for acceptance gates.
+
+### Artifact retention
+
+Trusted `main` builds automatically prune older SameRoomVoice artifacts before compilation, retaining the newest successful main installer until its replacement is uploaded. On successful packaging, the consumed intermediate artifacts and previous installer are deleted. Failed runs retain inputs for retries for one day, unless the next main run prunes them. PRs compile and test without uploading packages. Dependency caches, unrelated artifacts and workflow logs are not deleted. GitHub billing updates may lag behind artifact deletion.

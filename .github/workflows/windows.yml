@@ -31,7 +31,28 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  artifact-cleanup:
+    # Only trusted main runs may delete artifacts. PRs never receive write access.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test artifact cleanup policy
+        run: python3 tests/ci/test_artifact_cleanup.py
+      - name: Prune superseded artifacts before building
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/cleanup-action-artifacts.py before
+
   windows:
+    needs: artifact-cleanup
+    if: ${{ !cancelled() && (needs.artifact-cleanup.result == 'success' || needs.artifact-cleanup.result == 'skipped') }}
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -79,23 +100,18 @@ jobs:
         shell: pwsh
         run: ./packaging/windows/test-installer-lifecycle.ps1
       - uses: actions/upload-artifact@v6
-        with:
-          name: SameRoomVoice-windows-x64
-          path: SameRoomVoice-windows-x64.zip
-          retention-days: 7
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@v6
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: native-dev-app-input
           path: |
             dist/
             build/Release/srv_driver_setup.exe
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: error
 
   native-driver-compile:
+    needs: artifact-cleanup
+    if: ${{ !cancelled() && (needs.artifact-cleanup.result == 'success' || needs.artifact-cleanup.result == 'skipped') }}
     # A hosted runner can compile WDK code, but cannot establish real microphone quality.
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
@@ -131,19 +147,19 @@ jobs:
         run: ./drivers/windows/virtual_microphone/wavert/build-driver.ps1 -UpstreamRoot upstream-wdk
 
       - uses: actions/upload-artifact@v6
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: native-unsigned-driver-build-input-NOT-FOR-INSTALL
           path: |
             upstream-wdk/audio/simpleaudiosample/x64/Release/package/
             upstream-wdk/LICENSE
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: error
 
   development-package:
     # PRs still compile both targets and test the installer lifecycle.
     # Sign/package on main pushes or an explicit manual dispatch.
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [windows, native-driver-compile]
     runs-on: windows-2022
     timeout-minutes: 30
@@ -186,3 +202,23 @@ jobs:
           path: out/dev-vm-package/
           retention-days: 7
           if-no-files-found: error
+
+  artifact-finalize:
+    # On successful packaging, delete consumed intermediates and the previous
+    # installer. On failure, retain the previous successful installer and allow
+    # this run's inputs to survive for retries (at most one day).
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: development-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Keep only the new successful installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/cleanup-action-artifacts.py after

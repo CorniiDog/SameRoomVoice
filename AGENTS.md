@@ -193,7 +193,7 @@ Installer source belongs in `packaging/windows/`; see its README for build input
 
 ### CI efficiency
 
-Cache compiled vcpkg binary packages by triplet, manifest, vcpkg revision and runner image; vcpkg's own ABI checks remain authoritative. Cache the exact pinned SDK and WDK packages separately, and reuse the WDK cache in the signing job. Cold-cache restores must work. Do not cache compiled project/driver outputs, signing keys or signed payloads. PRs run the complete desktop and driver compile, portable tests and isolated installer lifecycle fixture; development signing/package creation runs on main pushes and explicit workflow dispatches. Keep workflow path filters and concurrency cancellation. Record measured cold/warm timings; do not claim a speedup before a warm run completes.
+Cache compiled vcpkg binary packages by triplet, manifest, vcpkg revision and runner image; vcpkg's own ABI checks remain authoritative. Cache the exact pinned SDK and WDK packages separately, and reuse the WDK cache in the signing job. Cold-cache restores must work. Do not cache compiled project/driver outputs, signing keys or signed payloads. PRs run the complete desktop and driver compile, portable tests and isolated installer lifecycle fixture; development signing/package creation runs on main pushes and explicit workflow dispatches. Keep workflow path filters and concurrency cancellation. For trusted main runs, prune only explicitly managed artifacts from completed runs of the same workflow before building; preserve the latest successful main installer until its replacement is uploaded. After successful packaging, delete consumed intermediate artifacts and the superseded installer. Failed runs retain inputs for retries for one day; the next main run prunes them. Never delete dependency caches, logs, unrelated artifacts, or active-run inputs. PRs receive no artifact deletion permissions or uploads. The cleanup policy has deterministic tests and must run before any deletion. Record measured cold/warm timings; do not claim a speedup before a warm run completes.
 
 Portable core (with CMake, C++20 compiler and OpenSSL development libraries):
 
@@ -214,7 +214,7 @@ Verification expectations:
 - Inspect actual Actions job logs and artifacts. Validate Windows package on a clean machine without the SDK; record commit SHA and runner configuration with measurements.
 - Test silence, clipping, NaN/invalid input, malformed packets, incorrect keys, replay, rollover, clock jumps, lost/reordered packets, peer join/leave, device switching, no peers, network loss, overlap and drift.
 - Benchmark multiple speakers, room responses and gains; report target distortion as well as cancellation, realistic latency, CPU, memory and dropped frames. Compare with passthrough and previous versions.
-- Preserve private repository visibility. Use existing CI caching, cancellation, 30-minute timeout and seven-day artifact retention. Avoid unnecessary builds for docs-only changes, extra paid runners or billing changes without owner approval. Never commit credentials, local absolute paths, or dependency binaries.
+- Preserve private repository visibility. Use existing CI caching, cancellation, 30-minute timeout and seven-day final installer retention (one-day intermediate retention). Avoid unnecessary builds for docs-only changes, extra paid runners or billing changes without owner approval. Never commit credentials, local absolute paths, or dependency binaries.
 
 ## 9. Living implementation checklist
 
