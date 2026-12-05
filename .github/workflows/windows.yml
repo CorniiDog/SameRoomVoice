@@ -1,0 +1,42 @@
+name: Windows x64 build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'resources/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'CMakeLists.txt'
+      - 'vcpkg.json'
+      - '.github/workflows/windows.yml'
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          modules: qtmultimedia
+          cache: true
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (!$vcpkg) { $vcpkg = 'C:/vcpkg' }
+          ./tools/build-windows.ps1 -QtDir $env:QT_ROOT_DIR -VcpkgRoot $vcpkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SameRoomVoice-windows-x64
+          path: SameRoomVoice-windows-x64.zip
+          retention-days: 7
+          if-no-files-found: error
