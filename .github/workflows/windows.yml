@@ -36,6 +36,26 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Identify vcpkg toolchain
+        id: vcpkg-toolchain
+        shell: pwsh
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (!$root) { $root = 'C:/vcpkg' }
+          $revision = git -C $root rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Could not identify runner vcpkg revision' }
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+          "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+      - name: Cache compiled vcpkg dependencies
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/srv-vcpkg-binary
+          key: srv-vcpkg-v1-x64-windows-msvc2022-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}-${{ steps.vcpkg-toolchain.outputs.revision }}-${{ steps.vcpkg-toolchain.outputs.image }}
+          restore-keys: |
+            srv-vcpkg-v1-x64-windows-msvc2022-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}-
+            srv-vcpkg-v1-x64-windows-msvc2022-
       - name: Compile installer script (non-installable fixture)
         shell: pwsh
         run: ./packaging/windows/test-installer-compile.ps1
@@ -50,6 +70,10 @@ jobs:
         run: |
           $vcpkg = $env:VCPKG_INSTALLATION_ROOT
           if (!$vcpkg) { $vcpkg = 'C:/vcpkg' }
+          # vcpkg independently checks the ABI hash before restoring a binary.
+          $cache = Join-Path $env:RUNNER_TEMP 'srv-vcpkg-binary'
+          New-Item -ItemType Directory -Force $cache | Out-Null
+          $env:VCPKG_BINARY_SOURCES = "clear;files,$cache,readwrite"
           ./tools/build-windows.ps1 -QtDir $env:QT_ROOT_DIR -VcpkgRoot $vcpkg
       - name: Test installer lifecycle with isolated user-mode fixture
         shell: pwsh
@@ -62,6 +86,7 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v6
+        if: github.event_name != 'pull_request'
         with:
           name: native-dev-app-input
           path: |
@@ -89,11 +114,24 @@ jobs:
       - uses: microsoft/setup-msbuild@v3
         with:
           msbuild-architecture: x64
+      # Keep the exact pinned packages, not generated kernel objects. Cache
+      # keys must be bumped together with the versions in build-driver.ps1.
+      - name: Cache pinned SDK packages
+        uses: actions/cache@v5
+        with:
+          path: upstream-wdk/packages/Microsoft.Windows.SDK.*
+          key: srv-sdk-x64-10.0.28000.3231-v1
+      - name: Cache pinned WDK package
+        uses: actions/cache@v5
+        with:
+          path: upstream-wdk/packages/Microsoft.Windows.WDK.x64.10.0.28000.3231
+          key: srv-wdk-x64-10.0.28000.3231-v1
       - name: Compile experimental native WaveRT driver (no installation)
         shell: pwsh
         run: ./drivers/windows/virtual_microphone/wavert/build-driver.ps1 -UpstreamRoot upstream-wdk
 
       - uses: actions/upload-artifact@v6
+        if: github.event_name != 'pull_request'
         with:
           name: native-unsigned-driver-build-input-NOT-FOR-INSTALL
           path: |
@@ -103,6 +141,9 @@ jobs:
           if-no-files-found: error
 
   development-package:
+    # PRs still compile both targets and test the installer lifecycle.
+    # Sign/package on main pushes or an explicit manual dispatch.
+    if: github.event_name != 'pull_request'
     needs: [windows, native-driver-compile]
     runs-on: windows-2022
     timeout-minutes: 30
@@ -118,10 +159,17 @@ jobs:
         with:
           name: native-unsigned-driver-build-input-NOT-FOR-INSTALL
           path: dev-input/wdk
-      - name: Restore pinned WDK tools
+      - name: Reuse WDK from native compilation cache
+        id: wdk-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: upstream-wdk/packages/Microsoft.Windows.WDK.x64.10.0.28000.3231
+          key: srv-wdk-x64-10.0.28000.3231-v1
+      - name: Restore pinned WDK tools only on cache miss
+        if: steps.wdk-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          nuget install Microsoft.Windows.WDK.x64 -Version 10.0.28000.3231 -OutputDirectory dev-tools -NonInteractive
+          nuget install Microsoft.Windows.WDK.x64 -Version 10.0.28000.3231 -OutputDirectory upstream-wdk/packages -NonInteractive
           if ($LASTEXITCODE -ne 0) { throw 'WDK tools restore failed' }
       - name: Create ephemeral test-signed VM package
         shell: pwsh
@@ -131,7 +179,7 @@ jobs:
           $app = Get-ChildItem dev-input/app -Recurse -Filter SameRoomVoice.exe | Select-Object -First 1
           $license = Get-ChildItem dev-input/wdk -Recurse -Filter LICENSE | Select-Object -First 1
           if (!$inf -or !$helper -or !$app -or !$license) { throw 'Build inputs missing' }
-          ./packaging/windows/build-dev-package.ps1 -AppDir $app.DirectoryName -DriverHelper $helper.FullName -UnsignedDriverDir $inf.DirectoryName -UpstreamLicense $license.FullName -WdkRoot dev-tools/Microsoft.Windows.WDK.x64.10.0.28000.3231 -Version 0.1.0
+          ./packaging/windows/build-dev-package.ps1 -AppDir $app.DirectoryName -DriverHelper $helper.FullName -UnsignedDriverDir $inf.DirectoryName -UpstreamLicense $license.FullName -WdkRoot upstream-wdk/packages/Microsoft.Windows.WDK.x64.10.0.28000.3231 -Version 0.1.0
       - uses: actions/upload-artifact@v6
         with:
           name: SameRoomVoice-DEV-TEST-VM-only

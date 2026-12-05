@@ -72,3 +72,11 @@ PR #2 isolated tests and human-readable conventions are preserved. The streaming
 ### Combined streaming alignment regression
 
 The standalone Windows PR #2 build (run 47572615148) compiled and passed CTest 1/1; artifact uploaded. The streaming integration test passed locally under GCC C++20 -O2 -Wall -Wextra -Wpedantic -Werror; GCC-PHAT, DelayTracker, FractionalAligner, ReferenceSynchronizer, ReferenceTimeline and the test source blobs matched the tested copies. In a diagnostic on the existing 24-second eSpeak fixture with ideal contiguous frame timing, passing all frames through ReferenceSynchronizer then resetting NLMS on coordinate changes yielded 3.08 dB peer-only error reduction, -3.99 dB simultaneous-speech error reduction, and approximately 0 dB local-only level change. Baseline results using the same quantized WAV stems: 11.34 dB peer-only and 10.51 dB overlap. 1463/2400 frames were locked; 13 coordinate changes. This is a regression, not evidence of improved speech isolation. The GUI therefore exposes alignment as an opt-in diagnostic, preserving unshifted baseline cancellation by default. Neither synthetic measurement establishes physical-room quality.
+
+## Combined main build #24 (2026-12-05)
+
+Commit `6a12313c1f4ce9ae93e78ac474cbe3c81c0cd63b`, [run 47574059474](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47574059474): all three jobs succeeded. Windows CTest 5/5; actual Inno installer lifecycle with an inert helper (clean install, app upgrade, repair, startup opt-out, uninstall) passed. WDK compile/INF validation passed. Test signing succeeded for SYS, CAT, app, helper, uninstaller and installer. VM-only artifact 15955608119 (24,696,557 bytes) uploaded. Real native kernel installation and audio remain untested.
+
+### CI performance baseline
+
+The desktop job logged a Qt cache hit but zero restored vcpkg binary packages; OpenSSL 3.6.5 alone required approximately 14 minutes. The WDK build logged 16.01 seconds of MSBuild time after package restoration. Added vcpkg binary caching, exact SDK/WDK package caches, signing-job WDK reuse with a cold-cache fallback, and restricted signing to main/manual runs. No test gates removed. First cache-populating run and subsequent warm-run timing are pending; caches may be evicted or invalidated by toolchain changes.

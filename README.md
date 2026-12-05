@@ -28,7 +28,7 @@ cmake --build build --config Release --parallel
 ctest --test-dir build --build-config Release --output-on-failure
 ```
 
-The GitHub Actions workflow compiles the desktop, tests the portable algorithms, builds the pinned WDK overlay, exercises the installer with an inert fixture, and attempts a separate development test-signing job. A successful build does not establish kernel runtime quality. See [actual test results](docs/TEST_RESULTS.md).
+The GitHub Actions workflow compiles the desktop, tests the portable algorithms, builds the pinned WDK overlay, exercises the installer with an inert fixture, and creates a separate development test-signed package on main pushes or manual dispatches. Pull requests still run desktop/driver compilation and installer lifecycle tests; signing is skipped unless manually dispatched. The first cache-populating build may still be slow. A successful build does not establish kernel runtime quality. See [actual test results](docs/TEST_RESULTS.md).
 
 ## Directory map
 

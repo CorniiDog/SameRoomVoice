@@ -191,6 +191,10 @@ Installer source belongs in `packaging/windows/`; see its README for build input
 
 ## 8. Build, test and verification
 
+### CI efficiency
+
+Cache compiled vcpkg binary packages by triplet, manifest, vcpkg revision and runner image; vcpkg's own ABI checks remain authoritative. Cache the exact pinned SDK and WDK packages separately, and reuse the WDK cache in the signing job. Cold-cache restores must work. Do not cache compiled project/driver outputs, signing keys or signed payloads. PRs run the complete desktop and driver compile, portable tests and isolated installer lifecycle fixture; development signing/package creation runs on main pushes and explicit workflow dispatches. Keep workflow path filters and concurrency cancellation. Record measured cold/warm timings; do not claim a speedup before a warm run completes.
+
 Portable core (with CMake, C++20 compiler and OpenSSL development libraries):
 
 ```sh
@@ -237,8 +241,8 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
     - [ ] Validate native endpoint discovery and actual default switching in a Windows VM. Source implements stream-start acknowledgement, per-user journal, conditional startup reactivation and exit/failure/uninstall restoration; COM/runtime acceptance pending.
   - [ ] Deliver versioned Windows installer and uninstaller as part of the same signed distribution; verify clean install, upgrade, repair, failed-install rollback, complete removal and default-endpoint restoration.
     - [x] Windows CI run 47568394602: app and SetupAPI helper compile, CTest 3/3, installer syntax passes.
-    - [ ] CI fixture lifecycle regression (real install, app upgrade, repair, uninstall using inert helper); inspect actual run.
-    - [ ] Verify dev-only signed package job (temporary nonexportable cert, SYS/CAT/app/helper/installer/uninstaller; only public CER uploaded).
+    - [x] Combined main run 47574059474: Windows installer fixture clean install, app upgrade, repair, startup opt-out and uninstall passed; CTest 5/5. Native kernel installation remains unverified.
+    - [x] Combined main run 47574059474: ephemeral development signing and installer/uninstaller packaging passed; VM-only artifact 15955608119. No Microsoft release signature or native kernel load established.
     - [ ] Execute native VM smoke test using test-signed package. Hosted CI exercises inert fixture, not kernel installation.
     - [ ] Driver-changing in-place upgrade with recovery. Current source supports same-driver app upgrade/repair and clean uninstall/reinstall for a changed driver.
     - [ ] Verify default-enabled sign-in launch (tray-only), opt-out, separately configurable room auto-join, and uninstall removal of startup registration.
