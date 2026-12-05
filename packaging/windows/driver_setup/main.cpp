@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <setupapi.h>
+#include <cfgmgr32.h>
 #include <newdev.h>
 #include <tlhelp32.h>
 

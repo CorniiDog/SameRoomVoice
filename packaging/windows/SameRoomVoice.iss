@@ -19,8 +19,8 @@ DefaultGroupName=SameRoomVoice
 DisableProgramGroupPage=yes
 OutputDir={#OutputPath}
 OutputBaseFilename=SameRoomVoice-Setup-{#AppVersion}-x64
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed=x64os
+ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.22000
 PrivilegesRequired=admin
 UninstallDisplayIcon={app}\SameRoomVoice.exe
@@ -72,7 +72,13 @@ begin
   Result := '';
   if DriverInstalled then
     Exit;
-  if FileExists(ExpandConstant('{app}\SameRoomVoice.exe')) or
+  if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\SameRoomVoice')) <> 0 then
+  begin
+    Result := 'Native driver installation requires the protected default Program Files directory.';
+    Exit;
+  end;
+  if RegValueExists(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Run', 'SameRoomVoice') or
+     FileExists(ExpandConstant('{app}\SameRoomVoice.exe')) or
      FileExists(ExpandConstant('{app}\driver\srv-driver-state.txt')) or
      RegKeyExists(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\SameRoomVoice.Native_is1') then
   begin
@@ -116,9 +122,9 @@ var
   Code: Integer;
   TempDirectory: String;
 begin
-  if DriverInstalled and not InstallFinished then
+  TempDirectory := ExpandConstant('{tmp}');
+  if not InstallFinished and FileExists(TempDirectory + '\srv-driver-state.txt') then
   begin
-    TempDirectory := ExpandConstant('{tmp}');
     if not DriverCommand('remove', TempDirectory, TempDirectory + '\srv-driver-state.txt', Code) then
       MsgBox('Native driver rollback could not start. Manual recovery is required.', mbError, MB_OK)
     else if (Code <> 0) and (Code <> 3010) then
