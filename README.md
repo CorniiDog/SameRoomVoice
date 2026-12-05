@@ -1,6 +1,6 @@
 # SameRoomVoice 0.1.0 — engineering prototype
 
-Hostless C++20/Qt6 cooperative microphone isolation for trusted LAN rooms. The app exchanges encrypted PCM references, applies a conservative NLMS filter with experimental GCC-PHAT delay tracking, and routes processed audio to its own native Windows virtual microphone. No VB-CABLE dependency.
+Hostless C++20/Qt6 cooperative microphone isolation for trusted LAN rooms. The app exchanges encrypted PCM references, applies a conservative NLMS filter with optional experimental GCC-PHAT delay tracking, and routes processed audio to its own native Windows virtual microphone. No VB-CABLE dependency.
 
 ## Development testing
 
@@ -9,7 +9,7 @@ Hostless C++20/Qt6 cooperative microphone isolation for trusted LAN rooms. The a
 1. Install the test-signed native package in the disposable VM according to the guide.
 2. Launch SRV and select the physical microphone. The app verifies its own paired endpoints and changes the recording defaults after audio opens. Windows Sound settings are the fallback; Discord/OBS can select a specific device.
 3. Generate a room code, share only with trusted participants and connect each test machine. Zero peers is normal. Use Disconnect or exit to stop raw microphone sharing. Discord mute does not stop SRV sharing.
-4. Test one speaker at a time, then overlap and compare with the diagnostic bypass. Report residual speech, local distortion, latency, dropped frames and recovery. Avoid using real private speech as stored test data.
+4. Test one speaker at a time, then overlap and compare with the diagnostic bypass. Enable Experimental delay alignment only for a separate A/B run; its generated-speech benchmark regressed. Report residual speech, local distortion, latency, dropped frames and recovery. Avoid using real private speech as stored test data.
 5. Uninstall in Windows Installed apps, or restore the VM snapshot.
 
 ## Build

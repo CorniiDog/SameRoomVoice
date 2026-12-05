@@ -68,3 +68,7 @@ In the controlled 24-second fixture, the tracker held a lock within two samples 
 ## Combined stack
 
 PR #2 isolated tests and human-readable conventions are preserved. The streaming alignment integration has a new deterministic test covering both signed shifts, contiguous neighbors, missing-frame resets and timeline lookahead. Combined CI validation pending; no physical speech or driver-runtime result claimed.
+
+### Combined streaming alignment regression
+
+The standalone Windows PR #2 build (run 47572615148) compiled and passed CTest 1/1; artifact uploaded. The streaming integration test passed locally under GCC C++20 -O2 -Wall -Wextra -Wpedantic -Werror; GCC-PHAT, DelayTracker, FractionalAligner, ReferenceSynchronizer, ReferenceTimeline and the test source blobs matched the tested copies. In a diagnostic on the existing 24-second eSpeak fixture with ideal contiguous frame timing, passing all frames through ReferenceSynchronizer then resetting NLMS on coordinate changes yielded 3.08 dB peer-only error reduction, -3.99 dB simultaneous-speech error reduction, and approximately 0 dB local-only level change. Baseline results using the same quantized WAV stems: 11.34 dB peer-only and 10.51 dB overlap. 1463/2400 frames were locked; 13 coordinate changes. This is a regression, not evidence of improved speech isolation. The GUI therefore exposes alignment as an opt-in diagnostic, preserving unshifted baseline cancellation by default. Neither synthetic measurement establishes physical-room quality.

@@ -88,6 +88,7 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
         unsigned generation = 0;
         bool previousReady = false;
         bool previousBypass = false;
+        bool previousAlignment = false;
         std::int64_t lastLocalUs = 0;
 
         while (!stop.stop_requested()) {
@@ -96,6 +97,7 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
             const auto currentGeneration = shared_.generation.load();
             const bool ready = shared_.audioReady.load();
             const bool bypass = shared_.bypass.load();
+            const bool experimentalAlignment = shared_.experimentalAlignment.load();
             if (currentGeneration != generation || ready != previousReady) {
                 generation = currentGeneration;
                 previousReady = ready;
@@ -105,8 +107,9 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
                 lastLocalUs = 0;
                 while (shared_.receive.pop(frame)) {}
             }
-            if (bypass != previousBypass) {
+            if (bypass != previousBypass || experimentalAlignment != previousAlignment) {
                 previousBypass = bypass;
+                previousAlignment = experimentalAlignment;
                 filter->reset();
                 for (auto& [id, peer] : remote) peer.synchronizer.missing();
             }
@@ -175,6 +178,12 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
                 std::size_t usable = 0;
                 for (std::size_t i = 0; i < count; ++i) {
                     auto& candidate = candidates[i];
+                    if (!experimentalAlignment) {
+                        aligned[usable] = candidate.frame.samples;
+                        references[usable] = {candidate.id, &aligned[usable]};
+                        ++usable;
+                        continue;
+                    }
                     float competingEnergy = 0.f;
                     for (std::size_t j = 0; j < count; ++j)
                         if (i != j) competingEnergy = std::max(competingEnergy, candidates[j].energy);

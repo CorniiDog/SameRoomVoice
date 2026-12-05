@@ -26,7 +26,7 @@ At the initial v0.1 import:
 - Qt tray, networking, audio setup, DPAPI and sign-in startup are implemented but require Windows runtime validation.
 - Windows CI build #1 succeeded on main commit d016b1c ([run 47561208923](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47561208923)): MSVC/Qt compilation, CTest 1/1, packaging and artifact upload passed. This does not validate later revisions or runtime behavior.
 - Historical builds use an external cable; this is no longer an acceptable product dependency. Native PCM transport is implemented and tested; the WDK endpoint and signing are pending.
-- NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction or robust simultaneous-speaker separation is implemented. The development branch includes a standalone GCC-PHAT estimator; it is not yet connected to the live pipeline.
+- NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction or robust simultaneous-speaker separation is implemented. GCC-PHAT, delay tracking and fractional interpolation are available through an experimental A/B toggle, disabled by default after a generated-speech overlap regression.
 - OpenSSL is the actual crypto dependency; the current protocol uses scrypt, HMAC-SHA256 epoch derivation and ChaCha20-Poly1305, not the earlier proposed Argon2id/HKDF/libsodium stack. Do not change the protocol or dependencies incidentally.
 - Qt and timeline containers currently allocate in audio paths. The application is not yet hard real-time. Existing resource guards include 8 filter references, 64 buffered streams, and 1024 recent sessions; these are not product-level membership limits.
 
@@ -264,7 +264,8 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Implement GCC-PHAT or equivalent delay estimation, confidence gating and fractional-sample alignment.
   - [x] GCC-PHAT estimator with confidence rejection; deterministic tests passed (2026-12-05).
   - [x] Portable delay tracker and signed cubic fractional interpolation; isolated regression tests passed (PR #2).
-  - [ ] Validate streaming synchronization in combined Windows CI and two-PC tests. Streaming adapter now uses verified neighboring frames and resets FIR coordinates on shifts/gaps. Independent hardware clock correction remains pending.
+  - [x] Streaming adapter deterministic GCC C++20 regression passed for positive/negative delays, neighbor lookahead and gap invalidation; source blobs verified against tested files.
+  - [ ] Improve streaming speech quality before enabling alignment by default. The 24 s eSpeak fixture regressed from 11.34 to 3.08 dB peer-only error reduction and from 10.51 to -3.99 dB overlap. Preserve default NLMS frame path; expose experimental A/B toggle. Validate real independent clocks and two-PC audio.
 - [ ] Estimate independent microphone sampling-rate offsets; implement asynchronous resampling with drift regression tests.
 - [ ] Add modular ISynchronizer, IVoiceActivityDetector, IReferenceSelector and IPostProcessor contracts as implementations require them.
 - [ ] Implement robust double-talk/local-speaker protection, adaptation freeze/recovery and foreground/background or equivalent safe filter recalibration.

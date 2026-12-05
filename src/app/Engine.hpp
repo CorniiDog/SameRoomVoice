@@ -16,7 +16,7 @@ struct Shared {
  std::atomic<int> peers{0};
  std::atomic<unsigned> invalid{0}, dropped{0};
  std::atomic<unsigned> generation{0};
- std::atomic<bool> bypass{false};
+ std::atomic<bool> bypass{false}, experimentalAlignment{false};
 };
 class AudioWorker; class NetworkWorker;
 class Engine final: public QObject {
@@ -29,6 +29,7 @@ public:
  quint64 configureAudio(QAudioDevice input,QAudioDevice output);
  void connectRoom(QString code); void disconnectRoom();
  void setBypass(bool value){shared_.bypass.store(value);}
+ void setExperimentalAlignment(bool enabled){shared_.experimentalAlignment.store(enabled);}
  bool joined() const{return shared_.joined.load();} bool audioReady()const{return shared_.audioReady.load();}
  int peers()const{return shared_.peers.load();} unsigned invalid()const{return shared_.invalid.load();} unsigned dropped()const{return shared_.dropped.load();}
 signals:
