@@ -1,0 +1,270 @@
+# AGENTS.md — SameRoomVoice engineering instructions
+
+These instructions apply to the entire repository. Read this file, the README, and the relevant design documents before modifying code. The checklist is the living engineering backlog, not a claim that the product is finished.
+
+## 1. Product mission and non-negotiable requirements
+
+SameRoomVoice (SRV) is a Windows-first cooperative microphone isolation utility. People in the same physical room should be able to use separate PCs and voice applications without transmitting duplicate voices. Each node captures its own microphone, shares raw reference audio over an authenticated encrypted LAN multicast room, suppresses unwanted nearby speakers, and exposes cleaned audio through a virtual microphone.
+
+- No account, cloud service, mandatory internet access, central server, host, leader election, approval flow, or authoritative membership list.
+- All nodes are equal. The room code defines participation. A user can connect even when nobody else is online; peers can appear and disappear at any time.
+- Heartbeats are periodic connectionless multicasts; no acknowledgement or per-peer handshake is required. Keep discovering while connected. No arbitrary room participant cap; bounded implementation resources and selective processing are necessary and must be documented.
+- Discovery, heartbeats, audio and control payloads must be encrypted and authenticated from the first packet. Never add plaintext discovery as a convenience or silently downgrade encryption.
+- The virtual microphone must remain usable with zero peers, network loss, manual room disconnect, or an unavailable reference. Preserve local speech and favor safe passthrough over corrupt audio.
+- The user interface is a small Windows system-tray utility, not a dashboard. Connect/Disconnect controls room participation; zero peers and authentication/time warnings are informational and nonblocking. No extra proceed/confirmation button for absent peers.
+- Auto-connect on startup when configured. Current implementation starts at user sign-in; do not claim pre-login boot functionality.
+- Audio setup must detect whether SRV's recording endpoint is the system default. Auto configure uses the appropriate existing physical mic; Configure manually opens a dropdown and Select button for choosing the physical mic. Both configure the SRV endpoint for eConsole, eMultimedia and eCommunications. Never capture the SRV virtual mic as its own source.
+- Prefer a single multithreaded C++20 user-mode application, not several cooperating application processes. The signed OS audio driver is a separate platform component, not another SRV application process.
+- Future podcast/studio and optional offline learned-speaker suppression must reuse the core engine without burdening the initial gaming application.
+
+## 2. Current baseline — prototype, not production
+
+At the initial v0.1 import:
+- Portable C++ DSP/crypto/queue tests passed on Linux. Synthetic two-speaker eSpeak test measured 11.34 dB peer-only and 10.51 dB overlap error reduction, with -0.001 dB local-only level change. These are historical controlled results, not physical-room performance or proof of the current revision.
+- Qt tray, networking, audio setup, DPAPI and sign-in startup are implemented but require Windows runtime validation.
+- Windows CI is configured; the first build was in progress when this file was authored. Inspect actual Actions results rather than assuming success.
+- VB-CABLE or another trusted matching virtual cable is a temporary external dependency. There is no custom signed SRV microphone driver yet.
+- NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction, GCC-PHAT, or robust simultaneous-speaker separation is implemented.
+- OpenSSL is the actual crypto dependency; the current protocol uses scrypt, HMAC-SHA256 epoch derivation and ChaCha20-Poly1305, not the earlier proposed Argon2id/HKDF/libsodium stack. Do not change the protocol or dependencies incidentally.
+- Qt and timeline containers currently allocate in audio paths. The application is not yet hard real-time. Existing resource guards include 8 filter references, 64 buffered streams, and 1024 recent sessions; these are not product-level membership limits.
+
+Read the actual source and CI logs to establish the current state. If this section becomes stale, update it along with the checklist and design docs.
+
+## 3. Repository structure and dependency boundaries
+
+Current layout:
+
+```text
+CMakeLists.txt                  Build targets and dependency configuration
+vcpkg.json                      Native dependency manifest
+src/
+  app/                          Qt entry point, tray, engine orchestration and workers
+    main.cpp
+    Engine.hpp / Engine.cpp
+    Tray.hpp / Tray.cpp
+  dsp/                          Portable audio algorithms and SPSC queue
+    VoiceFilter.hpp / VoiceFilter.cpp
+    SpscQueue.hpp
+  protocol/                     Room credential, encryption, packet and replay logic
+    RoomCipher.hpp / RoomCipher.cpp
+  platform/                     Windows endpoint, DPAPI and startup integration
+    WindowsSetup.hpp / WindowsSetup.cpp
+resources/                      QSS, Qt resources and future icons
+tests/                          Portable automated tests
+tools/                          WAV CLI, speech test and Windows packaging
+docs/                           Architecture, wire protocol, test reports
+.github/workflows/              Windows build and artifact workflow
+```
+
+As complexity grows, refactor by responsibility rather than continuing to expand Engine.cpp or VoiceFilter.cpp. Introduce these folders only as real implementations require them:
+
+```text
+src/
+  core/                         Application coordination; subsystem contracts
+  audio/                        Capture/output interfaces, frames, device lifecycle
+  dsp/
+    interfaces/                 IVoiceFilter, ISynchronizer, IReferenceSelector,
+                                IVoiceActivityDetector, IPostProcessor
+    pipeline/                   Pipeline orchestration and factories
+    algorithms/
+      cancellation/             nlms/, passthrough/, pbfdaf/, wiener/
+      synchronization/          gcc_phat/, adaptive_resampler/
+      detection/                voice_activity/, double_talk/
+      postprocessing/           residual_suppression/, limiter/
+    types/                      Shared DSP contracts
+    utilities/                  Signal math, FFT, bounded buffers
+  network/                      Multicast, peer registry, heartbeat, jitter buffers
+  protocol/                     Versioned packet encoding/decoding
+  crypto/                       Key derivation, AEAD, replay protection
+  config/                       Settings and protected credential persistence
+  platform/windows/             OS-specific adapters
+  gui/                          Qt tray, dialogs, widgets and controllers
+drivers/windows/virtual_microphone/
+tests/{unit,integration,dsp,network,security}/
+benchmarks/{dsp,network,latency}/
+packaging/windows/
+```
+
+The layout above is a target, not an instruction to create empty directories or placeholder classes. Preserve working behavior and build targets during incremental moves; update includes, CMake and docs together.
+
+Dependency rules:
+- DSP and protocol/crypto core must compile and test without Qt, Windows, GUI, a microphone or a network.
+- Qt Widgets and QSS own the UI. Do not embed application logic into styles or make DSP depend on QObject.
+- OS-specific APIs belong in platform adapters. The core interacts through narrow interfaces and ordinary value types.
+- Network transport must not call GUI or specific cancellation implementations. The GUI sends commands to the controller and receives status snapshots; it must not mutate live DSP state.
+- Keep CMake targets explicit. Current targets: srv_core, srv_tests, srv_wav, SameRoomVoice. Split into srv_dsp, srv_audio, srv_network, srv_protocol, srv_crypto, srv_platform_windows and srv_gui when useful, not merely for naming.
+- Use C++20, RAII, explicit ownership, const correctness, std::span, scoped enums, fixed-width wire types and composition over inheritance. Avoid global mutable state, unnecessary frameworks, needless dynamic allocation, gratuitous abstractions and unrelated refactors. Keep public APIs small and document non-obvious invariants.
+
+## 4. Threading and real-time rules
+
+The current model is one process with a Qt UI thread, Qt audio worker, Qt network worker and native C++ DSP worker. Dedicated capture/output or maintenance threads may be added only when justified by profiling.
+
+- Use std::jthread and stop_token for native worker ownership and cancellation; Qt objects and event-driven sockets/audio must be used on their owning thread.
+- Use preallocated SPSC queues for one-producer/one-consumer audio paths. Never accidentally attach another producer or consumer. Define ownership and overflow/underflow behavior; expose counters rather than blocking.
+- No blocking network operations, disk I/O, synchronous logging, contended locks, heap allocation, object destruction or expensive initialization in the eventual real-time DSP callback. Move work outside it and eliminate existing allocations incrementally.
+- DSP filter state belongs to its processing thread. Transfer configuration through safe snapshots or commands. Prepare new algorithms off-thread, swap at block boundaries, retire old objects off-thread, and handle algorithm latency changes without audible discontinuities.
+- Document startup/shutdown ordering, stop/join semantics, queue lifetimes and recovery. Avoid detached threads. Test sleep/resume, reconfiguration, unplugging and repeated reconnects.
+- Use monotonic clocks for local deadlines, heartbeat expiry and retry intervals. Unix UTC time is for cryptographic epochs and any explicitly versioned timestamps, not elapsed-time scheduling or audio sample synchronization. Handle wall-clock jumps.
+- Target stable deadlines under gaming CPU load. Measure before adding thread pools, SIMD or elevated priority. Use Windows MMCSS appropriately when validated; do not use arbitrary real-time priority.
+
+## 5. Audio processing and replaceable algorithms
+
+Initial operating format: 48 kHz mono, 480 samples / 10 ms frame, Float32 internally, PCM16 on the wire. Support other physical endpoint formats through explicit conversion/resampling rather than assuming hardware format. Validate frame size, channels, sample rate, timestamps and finite samples.
+
+Desired pipeline:
+1. Capture raw local audio and distribute the unprocessed reference (never rebroadcast cooperatively filtered output).
+2. Authenticate incoming packets and reconstruct per-peer timelines with bounded jitter buffering.
+3. Estimate sampling-rate offsets and compensate via asynchronous resampling.
+4. Estimate acoustic/capture delay and fractional alignment (GCC-PHAT is a candidate).
+5. Detect local/remote activity, confidence and double-talk; choose relevant references.
+6. Estimate/subtract interfering voices with the selected modular cancellation algorithm.
+7. Apply conservative residual suppression and output conditioning.
+8. Deliver continuous audio to the virtual recording endpoint; gracefully bypass when confidence or references are insufficient.
+
+Current filter contract: IVoiceFilter::process(local, references, output), reset(), name(), latencySamples(), constructed by makeFilter(). Reference views are valid for the call only. Caller provides aligned frames. Maintain a testable block-based API; do not couple filters to devices or networking.
+
+For new algorithms:
+- Implement a separate strategy and factory registration, with its own config, unit tests and benchmarks. Keep passthrough available. Prefer statically compiled modules until a versioned plugin ABI is justified.
+- NLMS is the baseline; improve adaptation safety and compare against it before changing defaults. Remote mics also contain desired speech: blindly subtracting the reference can cancel the primary speaker.
+- Investigate PBFDAF for efficient long FIRs, multichannel Wiener filtering (MWF) and MVDR/DANSE for contaminated references. Treat these as research candidates, not guaranteed improvements.
+- Never hide target-voice distortion behind impressive interference attenuation. Compare against known clean target audio, include simultaneous speech, local-only speech, remote-only speech and unaligned references.
+- Separate network clock synchronization from microphone hardware clock synchronization. A synchronized system clock is insufficient for sample-level alignment.
+- On late/lost peer audio, bypass or smoothly reduce its contribution; do not replay stale speech or reset all filters unnecessarily. Keep resource use bounded and select by acoustic relevance/confidence, not arbitrary participant order.
+
+Long-term engineering goals (not current guarantees): <30 ms additional end-to-end latency, >=20 dB unwanted-voice attenuation, <1 dB desired-voice level loss with low distortion, no dedicated GPU. Measure percentiles, CPU, dropouts and quality under realistic load. Current 40 ms lookahead alone exceeds the latency target.
+
+## 6. Networking, security and privacy
+
+Read docs/PROTOCOL.md before touching the wire format. Preserve compatibility within a protocol version; intentionally version incompatible changes and provide test vectors.
+
+- Current room code: 128 random bits encoded as 32 hexadecimal characters. Use cryptographic RNG, not short PINs or predictable user-chosen codes. Room secrets are credentials; never log, commit, upload, or include them in telemetry/crash reports.
+- Current transport: IPv4 multicast 239.192.X.Y, UDP port 45862, TTL 1, approximately 1-second heartbeat and 5-second peer expiry. No required acknowledgements. Support automatic retry and discovery.
+- Use OpenSSL library primitives, not homemade encryption. Current scrypt/HMAC/ChaCha20-Poly1305 construction needs security review before production. All application payloads, including discovery/heartbeats, are authenticated encrypted; minimal clear routing/framing metadata is expected and must be authenticated where applicable.
+- Enforce nonce uniqueness across sender sessions, packet sequences, restarts and epoch changes. Prevent counter wrap and reuse; retain replay protection without enabling unbounded peer state. Validate lengths and bounds, reject tampered/malformed/expired/duplicate packets before using contents. Do not treat unauthenticated packets as discovered peers.
+- 60-second UTC epochs and adjacent acceptance window are current choices. Clock warnings must distinguish no authenticated peers from definite errors wherever evidence allows. Wrong room code and a badly wrong clock may be indistinguishable. Time-based rotation alone is not forward secrecy.
+- Authenticated room members can receive raw mic audio and, with the shared group secret, can forge group traffic. Do not claim individual identity or authorization without implementing it. Keep the trusted-LAN boundary explicit.
+- Use OS-protected credentials (DPAPI on Windows); never fall back to plaintext without explicit design approval. Use random persistent device UUIDs, not MAC addresses, for future durable device identity. Distinguish device IDs and random session IDs.
+- Clearly disclose that raw mic sharing continues while connected even if Discord is muted. Disconnect/exit must stop transmission. No raw audio persistence, cloud upload, or background voice enrollment by default. Test that disconnected devices do not send microphone packets.
+- No automatic public firewall exposure, global firewall disablement, unsigned-driver workarounds or collection of unrelated network/device data. Stay LAN-local.
+
+## 7. UI and Windows integration
+
+- Qt 6 Widgets, QSystemTrayIcon, dialogs, QSettings and QSS. Keep visual styling in resources; no UI framework rewrite without approval.
+- Primary panel: masked room code, Connect/Disconnect, concise connected/peer count state, nonblocking warnings, audio setup, startup setting. Close to tray; explicit Exit ends sharing. Keep advanced settings and diagnostics out of the main panel.
+- Connected means local multicast membership established, not that a peer is online. Never block connection on zero peers. Show local audio errors separately.
+- Audio auto-configuration must preserve the physical source before changing defaults. Manual Select must assign all three Windows recording roles. For the temporary cable, require a matching playback/recording pair; never route to speakers or recursively capture a virtual output.
+- Verify endpoint changes. PolicyConfig is currently an unofficial Windows interface; maintain a supported manual Sound settings fallback. Discord/OBS may override Windows defaults.
+- On exit, uninstall, failure, or user-initiated device changes, avoid leaving the user's microphone unusable. Restore previous defaults only when appropriate; do not overwrite subsequent manual choices.
+- Build a native, properly signed WDK virtual audio endpoint as a future milestone. Do not distribute third-party cable binaries without license permission or disable signature enforcement.
+
+## 8. Build, test and verification
+
+Portable core (with CMake, C++20 compiler and OpenSSL development libraries):
+
+```sh
+cmake -S . -B build -DSRV_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+ctest --test-dir build --build-config Release --output-on-failure
+python tools/speech_test.py ./build/srv_wav out/speech
+```
+
+The speech test requires eSpeak, NumPy and SciPy; on Windows use the appropriate Release executable path. Do not commit large generated audio recordings or build artifacts. Retain scripts, small fixtures, metrics and reproducible seeds; never use real private microphone recordings as fixtures without explicit consent.
+
+Windows x64: Visual Studio 2022 C++ tools, Qt 6.8 MSVC x64 with Multimedia, CMake and vcpkg/OpenSSL. Use tools/build-windows.ps1 with -QtDir and VCPKG_ROOT or the Windows x64 GitHub Actions workflow. The workflow runs CTest and packages a ZIP with runtime dependencies. Review README for details.
+
+Verification expectations:
+- Run the relevant build/tests after code changes. If environment limitations prevent this, explicitly record what was not run and why.
+- Add focused tests for bugs and each new algorithm. Do not delete or weaken tests to force green CI. A successful compile is not a physical audio test.
+- Inspect actual Actions job logs and artifacts. Validate Windows package on a clean machine without the SDK; record commit SHA and runner configuration with measurements.
+- Test silence, clipping, NaN/invalid input, malformed packets, incorrect keys, replay, rollover, clock jumps, lost/reordered packets, peer join/leave, device switching, no peers, network loss, overlap and drift.
+- Benchmark multiple speakers, room responses and gains; report target distortion as well as cancellation, realistic latency, CPU, memory and dropped frames. Compare with passthrough and previous versions.
+- Preserve private repository visibility. Use existing CI caching, cancellation, 30-minute timeout and seven-day artifact retention. Avoid unnecessary builds for docs-only changes, extra paid runners or billing changes without owner approval. Never commit credentials, local absolute paths, or dependency binaries.
+
+## 9. Living implementation checklist
+
+Legend: [x] = implemented or verified to the extent explicitly described; [ ] = pending or not yet verified. Partial implementations remain unchecked for the full acceptance criterion. P0 is required for a credible usable prototype, P1 for quality/reliability, P2 for production, P3 for optional expansion. Agents should tackle the highest-priority applicable item, not expand scope gratuitously.
+
+### Baseline — completed to prototype extent
+- [x] C++20/CMake portable core, Qt desktop source, vcpkg manifest.
+- [x] IVoiceFilter strategy contract, NLMS and passthrough factory.
+- [x] SPSC queue implementation and portable tests.
+- [x] Authenticated encrypted packet round-trip, wrong-key/tamper/epoch/replay unit tests.
+- [x] Synthetic two-voice TTS test and WAV filtering CLI.
+- [x] Initial hostless UDP multicast, encrypted heartbeat and peer expiry implementation (live verification pending).
+- [x] Initial tray, Connect/Disconnect, nonblocking no-peer warning and audio setup implementation (Windows verification pending).
+- [x] Initial Windows DPAPI and sign-in auto-connect implementation (runtime verification pending).
+- [x] Initial Windows x64 CI and artifact packaging configuration (build outcome pending).
+
+### P0 — build and functional Windows prototype
+- [ ] Resolve first Windows CI errors; compile Qt desktop and core with MSVC x64.
+- [ ] Verify CTest on Windows and downloadable ZIP with required Qt/OpenSSL runtime DLLs and plugins.
+- [ ] Run ZIP on a clean Windows PC; validate startup, close-to-tray, explicit exit and no SDK dependency.
+- [ ] Verify physical mic -> SRV -> virtual cable -> Discord/OBS on Windows; test all default input roles, auto/manual setup, recursive-capture guards and supported endpoint formats.
+- [ ] Verify two independent PCs on a real LAN: same code, encrypted discovery/audio, no ACKs, zero-peer Connect, dynamic join/leave and abrupt shutdown with no host dependency.
+- [ ] Verify Disconnect stops reference sharing while local audio remains available; validate mute disclosure and wrong-room isolation.
+- [ ] Test network loss/reconnect, sleep/resume, unplug/replug, default-device changes, sign-in auto-connect and credential persistence.
+- [ ] Fix shutdown/default-endpoint restoration, queue lifecycle, crash/failure and audio error handling.
+- [ ] Capture real two-microphone test data with consent; compare passthrough vs cancellation and document audible artifacts.
+- [ ] Maintain a clear prototype setup guide, known limitations and verified build/run instructions.
+
+### P1 — synchronization, DSP and reliability
+- [ ] Separate audio capture/output, networking, crypto, DSP pipeline and GUI into focused modules where appropriate; maintain portable tests.
+- [ ] Add hardware sample counters and stable capture timestamps; separate monotonic scheduling from UTC epochs.
+- [ ] Implement bounded per-peer sequence-aware jitter buffers, loss/reorder handling and stale-reference rejection.
+- [ ] Implement GCC-PHAT or equivalent delay estimation, confidence gating and fractional-sample alignment.
+- [ ] Estimate independent microphone sampling-rate offsets; implement asynchronous resampling with drift regression tests.
+- [ ] Add modular ISynchronizer, IVoiceActivityDetector, IReferenceSelector and IPostProcessor contracts as implementations require them.
+- [ ] Implement robust double-talk/local-speaker protection, adaptation freeze/recovery and foreground/background or equivalent safe filter recalibration.
+- [ ] Avoid filter resets on brief packet gaps; smoothly crossfade reference changes and bypass transitions.
+- [ ] Implement acoustic relevance-based dynamic reference selection; benchmark 2, 4, 8+ nodes without a hard room limit.
+- [ ] Evaluate PBFDAF for longer acoustic paths; compare NLMS, MWF, MVDR/DANSE candidates on overlapping and contaminated speech.
+- [ ] Add optional conservative residual suppression/limiter without damaging speech.
+- [ ] Support endpoint sample-rate/channel/format conversion and hardware drift on capture and output.
+- [ ] Remove allocations and blocking from real-time DSP paths; instrument deadlines, overruns, queue occupancy and CPU/memory use.
+- [ ] Benchmark real end-to-end latency, gaming-load stability, attenuation and desired voice preservation against targets; report limitations.
+- [ ] Improve multi-interface discovery, network-change recovery and Wi-Fi multicast behavior; keep membership hostless.
+- [ ] Add regression suite for deterministic multi-node simulation, packet loss, independent clocks, moving speakers, silence and simultaneous speech.
+
+### P2 — production security, Windows driver and distribution
+- [ ] Review threat model and wire protocol; test nonce uniqueness, epoch transitions, restart replay risks and resource exhaustion.
+- [ ] Add protocol fuzzing, interoperability test vectors, strict parsing and bounded authenticated-peer state.
+- [ ] Evaluate per-sender session subkeys and durable UUIDs, stronger peer authentication if required, and documented compatibility/version migration.
+- [ ] Improve clock/authentication diagnostics without falsely claiming to distinguish wrong secret from clock mismatch; never block zero-peer connection.
+- [ ] Audit credential storage, microphone sharing boundaries, permission prompts, local-only behavior and accidental recording/logging.
+- [ ] Implement native Windows virtual microphone driver using a supported WDK approach (research SysVAD); design stable driver/user-mode transport.
+- [ ] Build and properly sign the driver; test installer/uninstaller, Windows security compatibility, endpoint lifecycle and recovery without bypassing signing.
+- [ ] Replace temporary cable-specific UI with single physical-microphone dropdown and automatic SRV endpoint selection.
+- [ ] Verify clean Windows installation, upgrade, rollback/uninstall and restoration of prior system input; remove VB-CABLE dependency.
+- [ ] Add package signing, versioned releases, dependency/license notices, security/privacy documentation, and user-facing troubleshooting.
+- [ ] Validate supported Windows versions, common USB/Bluetooth/built-in microphones, Discord/OBS/Teams compatibility and long-duration stability.
+- [ ] Establish release gates from repeatable tests; do not label as production-ready before acceptance.
+
+### P3 — optional future capabilities (not needed for initial release)
+- [ ] Studio/podcast local multichannel mode, including multiple inputs on one computer without LAN requirement.
+- [ ] High-fidelity studio profile, independently isolated tracks, optional consented raw track preservation and non-destructive offline processing.
+- [ ] Optional local speaker enrollment with explicit consent; multiple speaker IDs per persistent device UUID, not MAC addresses.
+- [ ] Evaluate compact pretrained speaker embeddings and speaker-conditioned separation (recognition alone is not cancellation).
+- [ ] Offline suppression of enrolled voices when a peer PC is unavailable; local-only inference, deletion/revocation and no mandatory GPU or cloud.
+- [ ] Validate voice-model accuracy, false suppression, mixed speakers, privacy, CPU/latency and safe fallback before enabling.
+- [ ] Consider advanced algorithm selection, safe hot swapping and a versioned plugin ABI only if needed.
+- [ ] Evaluate Linux/macOS adapters and virtual audio endpoints once Windows is stable.
+
+## 10. Agent workflow and handoff
+
+1. Inspect git status, recent commits, CI, this file and relevant source/docs. Preserve user changes; never reset, force-push, rewrite history, or overwrite unrelated work.
+2. Identify the checklist item(s) being addressed and define acceptance criteria. Prefer small coherent changes with tests; avoid adding unrelated features or broad rewrites.
+3. Implement the change following the dependency, real-time, privacy and protocol rules. Use the existing stack unless a replacement is justified and approved.
+4. Run relevant tests/builds and record exact commands/results. When a blocker cannot be resolved, leave the affected item unchecked with a concise explanation. Do not invent benchmark numbers or claim unrun tests.
+5. Update this checklist only for acceptance criteria actually met. Include a dated evidence note (commit/PR, test log, CI run, hardware or reproduction steps) in the relevant docs. Update README/ARCHITECTURE/PROTOCOL when contracts or status change.
+6. Commit coherent changes with descriptive messages. Prefer a feature branch/PR for substantial or risky changes; follow explicit owner instructions for direct commits. Do not publish the repository, release externally, change billing, or use secrets without permission.
+7. In the handoff, report changes, files, tests passed/failed/not run, remaining blockers, decisions and next priority. Make the repository buildable at each completed milestone where practical.
+
+### Key references
+- README.md — current setup and limitations
+- docs/ARCHITECTURE.md — actual implementation and design roadmap
+- docs/PROTOCOL.md — authoritative wire-format description for SRV1
+- docs/TEST_RESULTS.md — historical verified results and limitations
+- docs/speech_metrics.json — synthetic test metrics
+- .github/workflows/windows.yml — build and packaging workflow
+
+Owner-approved product requirements take precedence over implementation preferences. If a design assumption is uncertain, document it; do not quietly change the product contract.
