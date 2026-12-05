@@ -32,3 +32,23 @@ The commands above use portable example paths for the tested local build, which 
 ## 2026-12-05 — bounded reference timeline
 
 Source/test commit `73bcb45afede23baeaf7d92db42ba4b814680743`. Linux portable Release build (`SRV_DESKTOP=OFF`): `cmake --build build --parallel 2`, `ctest --test-dir build --output-on-failure`, and `build/srv_tests`. CTest 1/1 passed (0.19 s). New deterministic cases exercise out-of-order insertion, duplicate timestamp/sequence rejection, one-time consumption, late arrival after a missing deadline, heartbeat-induced sequence gaps, half-open window boundaries, bounded overflow, and nonmonotonic target rejection. All existing core checks passed. Remote source blob IDs match the locally tested timeline and test sources; the Qt integration was edited but not compiled. Live LAN, independent clocks, and Windows validation remain pending. The earlier eSpeak benchmark was not rerun for this scheduling-only change.
+
+## 2026-12-05 — Windows build #1
+
+Main commit d016b1ce61407274300afa1631b5639a52cb84ea; [GitHub Actions run 47561208923](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47561208923). MSVC x64 Qt desktop/core compilation, Windows CTest 1/1 (0.35 s), packaging and artifact upload succeeded. Clean-machine startup, physical audio devices, virtual cable and LAN behavior have not been tested. This result applies to the original main revision only.
+
+## 2026-12-05 — standalone delay estimation, tracking and fractional alignment
+
+Portable regression suite passed. Tested source blobs match the uploaded modules and tests. GCC-PHAT covers positive and negative delays, noise, inverted polarity, fractional estimates and invalid/ambiguous inputs. Delay tracking covers dominance gating, consistent-observation lock, bounded update, outlier rejection and expiry. Fractional alignment covers integer and signed fractional shifts, missing neighbors and invalid inputs without partial output. The tracker/aligner tests are in tests/core_tests.cpp (commit 97a35315). No live-pipeline integration is claimed.
+
+Reproduce the generated-speech probe with the original fixture:
+
+```sh
+cmake -S . -B build -DSRV_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+python tools/speech_test.py build/srv_wav out/speech
+build/srv_alignment_probe out/speech/03_local_mixed.wav out/speech/04_peer_reference.wav out/speech/01_local_clean.wav out/speech/02_peer_clean.wav
+```
+
+In the controlled 24-second fixture, the tracker held a lock within two samples of the known 96-sample path for 597 of 835 peer-only frames, with no incorrect locked estimates in that region. The result does not prove correct speaker identity in a real room, and does not measure improved live cancellation. This probe is a diagnostic, not a release gate.
