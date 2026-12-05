@@ -159,6 +159,19 @@ Read docs/PROTOCOL.md before touching the wire format. Preserve compatibility wi
 - On exit, uninstall, failure, or user-initiated device changes, avoid leaving the user's microphone unusable. Restore previous defaults only when appropriate; do not overwrite subsequent manual choices.
 - Build a native, properly signed WDK virtual audio endpoint as a future milestone. Do not distribute third-party cable binaries without license permission or disable signature enforcement.
 
+### Installation and removal contract (owner requirement)
+
+Any installed SameRoomVoice component must have a supported removal path. The native Windows product must include a versioned installer and uninstaller; a ZIP containing loose files or a manual driver-install script alone is not a normal release.
+
+- Package the signed native driver, application, required runtime libraries and licenses together. Use a standard Windows installer technology with Apps & Features / Installed apps registration and an identifiable publisher, version and uninstall command. No third-party virtual cable.
+- Request elevation only for installation, removal, or servicing operations that actually require it; the application itself runs as the signed-in user. Never disable signature enforcement, Secure Boot, or security software.
+- Validate Windows version, architecture, free space, signature and prerequisite requirements before modifying the system. Install or update only SRV-owned files, device instances, driver packages, registry keys and startup entries.
+- Make installation, repair, upgrade and uninstall idempotent and recoverable. Record completed installation steps, roll back partial failures, handle locked files and pending reboot transparently, and preserve the previous working version where practical.
+- Record previous default recording endpoints independently for console, multimedia and communications roles before changing them. On removal or failed setup, restore only roles still pointing at our endpoint, and only to still-valid prior endpoints. If restoration is unavailable, give the user a clear supported manual recovery path. Never overwrite a user's later manual choice.
+- Stop SRV audio/network workers and release handles before servicing the driver. Remove the owned virtual capture/render device instances and driver package through supported Windows mechanisms. Never delete unrelated drivers or force-remove packages used by another product. Verify the endpoints are gone or report that a reboot is required.
+- Remove our application binaries, shortcuts, uninstall registration, auto-start configuration and any SRV-created firewall rule. Offer a clear choice to retain or remove user settings and protected room credentials; default to removing credentials when requested to remove user data. No residual microphone transmission or background service after uninstall.
+- Support signed clean install, upgrade, repair, rollback and uninstall on a clean Windows VM, then repeat on physical Windows systems. Include negative tests (permission denial, interrupted install, missing endpoint, locked driver, repeated install/uninstall, changed default device). Record evidence before marking the installer or uninstaller complete.
+
 ## 8. Build, test and verification
 
 Portable core (with CMake, C++20 compiler and OpenSSL development libraries):
@@ -201,6 +214,7 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Deliver our own signed native Windows recording endpoint and internal audio transport; no VB-CABLE dependency. See driver-specific checklist.
   - [x] Portable PCM32 transport with deterministic bit-exact, overflow, underrun and reset tests; 20,000 randomized operations passed.
   - [ ] WDK/PortCls WaveRT miniports, INF, endpoint identity, signing, native app routing and physical Windows verification.
+  - [ ] Deliver versioned Windows installer and uninstaller as part of the same signed distribution; verify clean install, upgrade, repair, failed-install rollback, complete removal and default-endpoint restoration.
   - [ ] Validate transparent 48 kHz PCM path with no driver effects, avoid local PCM16 conversion, and measure raw quality and end-to-end latency.
 - [x] Compile initial Qt desktop and core with MSVC x64 (run 47561208923, main d016b1c); repeat for later revisions.
 - [ ] Verify CTest on Windows and downloadable ZIP with required Qt/OpenSSL runtime DLLs and plugins.

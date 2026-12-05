@@ -24,7 +24,8 @@ Preferred first implementation: a paired internal render endpoint and public cap
 - [ ] Pin WDK sample revision; add reviewed driver project, INF, distinct device hardware ID, service, endpoint names and license notices.
 - [ ] Implement real render-to-capture transport in WaveRT miniports; replace sample tone path; validate periods, packet positions, stream lifecycle, notification, IRQL and concurrency.
 - [ ] Add explicit format support and shared-mode format negotiation; ensure kernel transport has no floating-point operations.
-- [ ] Implement secure installation/uninstallation, endpoint discovery and application routing to only our native render endpoint.
+- [ ] Implement versioned signed installer and registered uninstaller, including upgrade/repair, rollback, owned driver/device removal, app cleanup and conditional previous-default restoration. See AGENTS.md installation contract.
+- [ ] Implement endpoint discovery and application routing to only our native render endpoint.
 - [ ] Modify app GUI to select only physical source; verify native capture endpoint before configuring it for console, multimedia and communications roles.
 - [ ] Add signed driver package to Windows build/release pipeline, with driver package tests separate from app tests.
 - [ ] Test in an isolated Windows VM, then real hardware: Driver Verifier, repeated start/stop, producer disappearance, device uninstall, suspend/resume, concurrent shared-mode recording clients, overrun/underrun and safe cleanup.
