@@ -75,6 +75,8 @@ jobs:
             audio/simpleaudiosample
           persist-credentials: false
       - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
       - name: Compile experimental native WaveRT driver (no installation)
         shell: pwsh
         run: ./drivers/windows/virtual_microphone/wavert/build-driver.ps1 -UpstreamRoot upstream-wdk

@@ -36,3 +36,7 @@ Source/test commit `73bcb45afede23baeaf7d92db42ba4b814680743`. Linux portable Re
 ## 2026-12-05 — native audio development
 
 Local GCC C++20 checks passed for PCM32 conversion (extrema, half scale, near full scale, tiny values, NaN/infinity) and the PCM ring regression (20,000 randomized operations). The WaveRT preparation failed initially on the upstream UTF-16 INX; BOM-aware handling fixed that and the overlay was successfully prepared on Actions run 47567826606. WDK restore and the upstream utility/filter libraries built, but the main driver target stopped at TRK0005 (stampinf.exe not found). Added explicit WDK tool discovery and StampInfToolPath; revalidation pending. Installer syntax validation now uses inert placeholder files and a compile-only guard that rejects installation. No signed driver, installation, endpoint operation, or physical microphone test is established by these checks.
+
+### Windows CI run 47568394602 (b064d6d)
+
+Desktop job completed successfully: Inno compiler-only fixture, MSVC Qt app and SetupAPI helper, CTest 3/3 (core, PCM ring and PCM conversion), and artifact upload. Native job failed: StampInf succeeded but DPVerifier tried x86\\InfVerif.dll (0x8007007E), and minwavertstream.cpp introduced user CRT header macro conflicts (C4083/C4005 under /WX). Change the MSBuild host to amd64 and compile the PCM ring using WDK LONG/SIZE_T without user CRT includes. No warning suppression or INF validation bypass. Native build and runtime validation remain pending.

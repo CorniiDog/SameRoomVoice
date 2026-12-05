@@ -1,13 +1,15 @@
 // Included once in the upstream WaveRT stream translation unit.
 // All operations run in nonpaged code; stream position lock precedes bridge lock.
 // Single active adapter, one render stream, one capture stream. No cross-device PCM.
+#define SRV_WDK_BUILD 1
 #include "SrvPcmRing.hpp"
+#undef SRV_WDK_BUILD
 
 namespace {
 class SrvBridge {
 public:
     static constexpr ULONG channels = 2;
-    static constexpr ULONG frameBytes = channels * sizeof(int32_t);
+    static constexpr ULONG frameBytes = channels * sizeof(srv::driver::PcmSample);
     static constexpr ULONG capacitySamples = 1920 * channels;
 
     void initialize() noexcept {
@@ -64,12 +66,12 @@ public:
             if (protectedContent) {
                 ring_.reset();
             } else if (capture_) {
-                const ULONG maxBytes = capacitySamples * sizeof(int32_t);
+                const ULONG maxBytes = capacitySamples * sizeof(srv::driver::PcmSample);
                 if (bytes > maxBytes) {
                     buffer += bytes - maxBytes;
                     bytes = maxBytes;
                 }
-                ring_.write(reinterpret_cast<const int32_t*>(buffer), bytes / sizeof(int32_t));
+                ring_.write(reinterpret_cast<const srv::driver::PcmSample*>(buffer), bytes / sizeof(srv::driver::PcmSample));
             }
         }
         KeReleaseSpinLock(&lock_, previous);
@@ -83,7 +85,7 @@ public:
             KIRQL previous;
             KeAcquireSpinLock(&lock_, &previous);
             if (stream == capture_ && render_) {
-                ring_.read(reinterpret_cast<int32_t*>(buffer), chunk / sizeof(int32_t));
+                ring_.read(reinterpret_cast<srv::driver::PcmSample*>(buffer), chunk / sizeof(srv::driver::PcmSample));
             } else {
                 RtlZeroMemory(buffer, chunk);
             }

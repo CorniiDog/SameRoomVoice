@@ -1,36 +1,50 @@
 #pragma once
 
+#ifndef SRV_WDK_BUILD
 #include <stddef.h>
 #include <stdint.h>
+#endif
 
 namespace srv::driver {
+
+// The kernel translation unit already includes the WDK definitions. Avoid
+// mixing user-mode CRT headers with the kernel CRT supplied by the WDK.
+#ifdef SRV_WDK_BUILD
+using PcmSize = SIZE_T;
+using PcmSample = LONG;
+#else
+using PcmSize = size_t;
+using PcmSample = int32_t;
+#endif
+static_assert(sizeof(PcmSample) == 4);
+
 
 // Mono signed PCM32, 48 kHz. Caller serializes access, including reset.
 // The WaveRT adapter must use nonpaged storage and appropriate synchronization.
 // No allocation, floating point, operating system calls or exceptions.
-template <size_t Capacity>
+template <PcmSize Capacity>
 class PcmRing {
     static_assert(Capacity > 0);
 
 public:
     struct WriteResult {
-        size_t retained;
-        size_t discarded;
+        PcmSize retained;
+        PcmSize discarded;
     };
 
-    WriteResult write(const int32_t* source, size_t count) noexcept {
+    WriteResult write(const PcmSample* source, PcmSize count) noexcept {
         if (count == 0 || source == nullptr) {
             return {0, 0};
         }
         // Prefer the newest audio when the producer gets ahead of capture.
-        const size_t retained = count < Capacity ? count : Capacity;
-        const size_t skipped = count - retained;
-        const size_t free = Capacity - size_;
-        const size_t evicted = retained > free ? retained - free : 0;
+        const PcmSize retained = count < Capacity ? count : Capacity;
+        const PcmSize skipped = count - retained;
+        const PcmSize free = Capacity - size_;
+        const PcmSize evicted = retained > free ? retained - free : 0;
         readIndex_ = (readIndex_ + evicted) % Capacity;
         size_ -= evicted;
         source += skipped;
-        for (size_t i = 0; i < retained; ++i) {
+        for (PcmSize i = 0; i < retained; ++i) {
             samples_[(readIndex_ + size_) % Capacity] = source[i];
             ++size_;
         }
@@ -39,17 +53,17 @@ public:
 
     // A capture period is always filled; silence replaces unavailable samples.
     // Return the number of original PCM samples delivered, not the period size.
-    size_t read(int32_t* destination, size_t count) noexcept {
+    PcmSize read(PcmSample* destination, PcmSize count) noexcept {
         if (destination == nullptr || count == 0) {
             return 0;
         }
-        const size_t available = count < size_ ? count : size_;
-        for (size_t i = 0; i < available; ++i) {
+        const PcmSize available = count < size_ ? count : size_;
+        for (PcmSize i = 0; i < available; ++i) {
             destination[i] = samples_[readIndex_];
             readIndex_ = (readIndex_ + 1) % Capacity;
         }
         size_ -= available;
-        for (size_t i = available; i < count; ++i) {
+        for (PcmSize i = available; i < count; ++i) {
             destination[i] = 0;
         }
         return available;
@@ -57,20 +71,20 @@ public:
 
     // Clear stored microphone data on stop, stream replacement or device reset.
     void reset() noexcept {
-        for (size_t i = 0; i < Capacity; ++i) {
+        for (PcmSize i = 0; i < Capacity; ++i) {
             samples_[i] = 0;
         }
         readIndex_ = 0;
         size_ = 0;
     }
 
-    size_t queued() const noexcept { return size_; }
-    static constexpr size_t capacity() noexcept { return Capacity; }
+    PcmSize queued() const noexcept { return size_; }
+    static constexpr PcmSize capacity() noexcept { return Capacity; }
 
 private:
-    int32_t samples_[Capacity]{};
-    size_t readIndex_ = 0;
-    size_t size_ = 0;
+    PcmSample samples_[Capacity]{};
+    PcmSize readIndex_ = 0;
+    PcmSize size_ = 0;
 };
 
 } // namespace srv::driver

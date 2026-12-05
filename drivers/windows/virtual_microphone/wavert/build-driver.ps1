@@ -24,6 +24,15 @@ try {
     }
     if (!$stamp) { throw 'Pinned WDK StampInf executable not found; inspect restored WDK tool layout.' }
     Write-Host "Using StampInf: $($stamp.FullName)"
+    # The native WDK NuGet package carries x64 verifier binaries; do not
+    # launch the x86 MSBuild host, which requests x86\InfVerif.dll.
+    $buildHost = (Get-Command msbuild.exe -ErrorAction Stop).Source
+    Write-Host "MSBuild host: $buildHost"
+    if ($buildHost -notmatch '[\\/]amd64[\\/]') {
+        throw 'Expected the x64 MSBuild host. Set msbuild-architecture: x64.'
+    }
+    Get-ChildItem -LiteralPath $wdk -Recurse -File -Filter InfVerif.dll |
+        ForEach-Object { Write-Host "WDK verifier: $($_.FullName)" }
     $env:Path = "$($stamp.DirectoryName);$env:Path"
     msbuild "/p:StampInfToolPath=$($stamp.DirectoryName)" audio/simpleaudiosample/SimpleAudioSample.sln /m /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off /p:DriverSign=false /p:RunCodeAnalysis=false
     if ($LASTEXITCODE -ne 0) { throw 'Experimental WaveRT driver compilation failed' }
