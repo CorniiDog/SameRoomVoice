@@ -216,6 +216,7 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Add modular ISynchronizer, IVoiceActivityDetector, IReferenceSelector and IPostProcessor contracts as implementations require them.
 - [ ] Implement robust double-talk/local-speaker protection, adaptation freeze/recovery and foreground/background or equivalent safe filter recalibration.
 - [ ] Avoid filter resets on brief packet gaps; smoothly crossfade reference changes and bypass transitions.
+  - [x] Filter-level bounded reference-gap retention, immediate stale-history clearing, expiry and capacity replacement; portable regression and speech benchmark passed (2026-12-05, see docs/TEST_RESULTS.md). Upstream sequence-aware buffering and removal crossfades remain pending.
 - [ ] Implement acoustic relevance-based dynamic reference selection; benchmark 2, 4, 8+ nodes without a hard room limit.
 - [ ] Evaluate PBFDAF for longer acoustic paths; compare NLMS, MWF, MVDR/DANSE candidates on overlapping and contaminated speech.
 - [ ] Add optional conservative residual suppression/limiter without damaging speech.
