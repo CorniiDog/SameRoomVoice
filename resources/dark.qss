@@ -1,0 +1,9 @@
+QWidget { background: #20242c; color: #e5e7eb; font-family: "Segoe UI"; font-size: 13px; }
+QLabel#title { font-size: 21px; font-weight: bold; }
+QLabel#warningLabel { color: #e3b852; }
+QPushButton { background: #343b46; border: 1px solid #454d59; border-radius: 6px; padding: 8px 12px; }
+QPushButton:hover { background: #454d59; }
+QPushButton:disabled { color: #858a93; }
+QPushButton#connectButton { background: #2563eb; color: white; }
+QLineEdit, QComboBox { background: #171a21; border: 1px solid #454d59; border-radius: 5px; padding: 8px; }
+QMenu::item:selected { background: #343b46; }
