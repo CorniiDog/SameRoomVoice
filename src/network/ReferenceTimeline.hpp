@@ -38,6 +38,13 @@ public:
     // Consume at most one frame in [target-5ms, target+5ms). A missed slot
     // is closed too: late packets cannot be reused on the next local block.
     bool take(std::int64_t targetUs, Samples& out) noexcept {
+        Frame frame{};
+        if (!takeFrame(targetUs, frame)) return false;
+        out = frame.samples;
+        return true;
+    }
+
+    bool takeFrame(std::int64_t targetUs, Frame& out) noexcept {
         if (targetUs < halfWindowUs || targetUs > maxTime ||
             (advanced_ && targetUs <= lastTarget_)) return false;
         const auto lower = targetUs - halfWindowUs;
@@ -61,7 +68,7 @@ public:
         lastTarget_ = targetUs;
         closedBefore_ = upper;
         if (best) {
-            out = best->frame.samples;
+            out = best->frame;
             lastSequence_ = best->frame.sequence;
             consumed_ = true;
         }
@@ -70,6 +77,21 @@ public:
                 (consumed_ && slot.frame.sequence <= lastSequence_))) slot.used = false;
         }
         return best != nullptr;
+    }
+
+    // Look ahead only to the immediate contiguous source block. This does
+    // not consume a frame or advance the deadline; normal takeFrame still
+    // decides whether it is eligible on the next local tick.
+    bool nextContiguous(const Frame& current, Frame& out) const noexcept {
+        if (current.timeUs > maxTime - 10000) return false;
+        for (const auto& slot : slots_) {
+            if (slot.used && slot.frame.timeUs == current.timeUs + 10000 &&
+                slot.frame.sequence > current.sequence) {
+                out = slot.frame;
+                return true;
+            }
+        }
+        return false;
     }
 
 private:

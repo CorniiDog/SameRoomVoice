@@ -4,6 +4,8 @@ These instructions apply to the entire repository. Read this file, the README, a
 
 ## 1. Product mission and non-negotiable requirements
 
+**Owner decision (2026-12-05): no VB-CABLE or third-party virtual audio cable dependency in the intended product. A native SameRoomVoice Windows virtual microphone is a required P0 milestone, not optional future work.** Existing VB-CABLE builds are historical prototypes only. Prioritize the native endpoint ahead of further advanced DSP work. Read `drivers/windows/virtual_microphone/README.md` for the implementation plan and audio-quality acceptance gates.
+
 SameRoomVoice (SRV) is a Windows-first cooperative microphone isolation utility. People in the same physical room should be able to use separate PCs and voice applications without transmitting duplicate voices. Each node captures its own microphone, shares raw reference audio over an authenticated encrypted LAN multicast room, suppresses unwanted nearby speakers, and exposes cleaned audio through a virtual microphone.
 
 - No account, cloud service, mandatory internet access, central server, host, leader election, approval flow, or authoritative membership list.
@@ -12,7 +14,7 @@ SameRoomVoice (SRV) is a Windows-first cooperative microphone isolation utility.
 - Discovery, heartbeats, audio and control payloads must be encrypted and authenticated from the first packet. Never add plaintext discovery as a convenience or silently downgrade encryption.
 - The virtual microphone must remain usable with zero peers, network loss, manual room disconnect, or an unavailable reference. Preserve local speech and favor safe passthrough over corrupt audio.
 - The user interface is a small Windows system-tray utility, not a dashboard. Connect/Disconnect controls room participation; zero peers and authentication/time warnings are informational and nonblocking. No extra proceed/confirmation button for absent peers.
-- Auto-connect on startup when configured. Current implementation starts at user sign-in; do not claim pre-login boot functionality.
+- The installer must enable application launch at Windows user sign-in by default, with an opt-out checkbox. Launch in the system tray without opening a window. Starting the app and joining a saved room are separate: only auto-join when the user explicitly enables it and has configured a room. Do not claim pre-login boot functionality.
 - Audio setup must detect whether SRV's recording endpoint is the system default. Auto configure uses the appropriate existing physical mic; Configure manually opens a dropdown and Select button for choosing the physical mic. Both configure the SRV endpoint for eConsole, eMultimedia and eCommunications. Never capture the SRV virtual mic as its own source.
 - Prefer a single multithreaded C++20 user-mode application, not several cooperating application processes. The signed OS audio driver is a separate platform component, not another SRV application process.
 - Future podcast/studio and optional offline learned-speaker suppression must reuse the core engine without burdening the initial gaming application.
@@ -23,8 +25,8 @@ At the initial v0.1 import:
 - Portable C++ DSP/crypto/queue tests passed on Linux. Synthetic two-speaker eSpeak test measured 11.34 dB peer-only and 10.51 dB overlap error reduction, with -0.001 dB local-only level change. These are historical controlled results, not physical-room performance or proof of the current revision.
 - Qt tray, networking, audio setup, DPAPI and sign-in startup are implemented but require Windows runtime validation.
 - Windows CI build #1 succeeded on main commit d016b1c ([run 47561208923](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47561208923)): MSVC/Qt compilation, CTest 1/1, packaging and artifact upload passed. This does not validate later revisions or runtime behavior.
-- VB-CABLE or another trusted matching virtual cable is a temporary external dependency. There is no custom signed SRV microphone driver yet.
-- NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction or robust simultaneous-speaker separation is implemented. The development branch includes a standalone GCC-PHAT estimator; it is not yet connected to the live pipeline.
+- Historical builds use an external cable; this is no longer an acceptable product dependency. Native PCM transport is implemented and tested; the WDK endpoint and signing are pending.
+- NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction or robust simultaneous-speaker separation is implemented. GCC-PHAT, delay tracking and fractional interpolation are available through an experimental A/B toggle, disabled by default after a generated-speech overlap regression.
 - OpenSSL is the actual crypto dependency; the current protocol uses scrypt, HMAC-SHA256 epoch derivation and ChaCha20-Poly1305, not the earlier proposed Argon2id/HKDF/libsodium stack. Do not change the protocol or dependencies incidentally.
 - Qt and timeline containers currently allocate in audio paths. The application is not yet hard real-time. Existing resource guards include 8 filter references, 64 buffered streams, and 1024 recent sessions; these are not product-level membership limits.
 
@@ -85,7 +87,7 @@ benchmarks/{dsp,network,latency}/
 packaging/windows/
 ```
 
-The layout above is a target, not an instruction to create empty directories or placeholder classes. Preserve working behavior and build targets during incremental moves; update includes, CMake and docs together.
+Native driver source belongs under `drivers/windows/virtual_microphone/`; portable driver tests belong under `tests/driver/`. The layout above is a target, not an instruction to create empty directories or placeholder classes. Preserve working behavior and build targets during incremental moves; update includes, CMake and docs together.
 
 Dependency rules:
 - DSP and protocol/crypto core must compile and test without Qt, Windows, GUI, a microphone or a network.
@@ -94,6 +96,20 @@ Dependency rules:
 - Network transport must not call GUI or specific cancellation implementations. The GUI sends commands to the controller and receives status snapshots; it must not mutate live DSP state.
 - Keep CMake targets explicit. Current targets: srv_core, srv_tests, srv_wav, SameRoomVoice. Split into srv_dsp, srv_audio, srv_network, srv_protocol, srv_crypto, srv_platform_windows and srv_gui when useful, not merely for naming.
 - Use C++20, RAII, explicit ownership, const correctness, std::span, scoped enums, fixed-width wire types and composition over inheritance. Avoid global mutable state, unnecessary frameworks, needless dynamic allocation, gratuitous abstractions and unrelated refactors. Keep public APIs small and document non-obvious invariants.
+
+### Human-readable engineering conventions
+
+A human engineer must be able to navigate, understand, debug and modify the project without an AI agent. Optimize for maintainability, not minimum line count.
+
+- Use subsystem folders, descriptive filenames, and clear names for functions, variables and types. Prefer established DSP/network terminology; explain project-specific abbreviations and units.
+- One principal responsibility per class/module. Keep public contracts in headers and substantial implementations in matching .cpp files. Small templates, inline helpers and genuinely compact algorithms may stay header-only. Split large files at meaningful responsibility boundaries, not at arbitrary line counts.
+- Use consistent four-space indentation, one statement per line, braces for control flow, readable parameter and initializer lists, and sensible whitespace. Prefer approximately 100–120 columns where practical; do not compress code onto a single line. Apply formatting to touched code and migrate existing compact prototype code in focused, behavior-preserving changes.
+- Organize declarations by purpose; distinguish public API, private state, and internal helpers. Include the headers directly required by each file. Avoid transitive include reliance and circular dependencies.
+- Keep timing units explicit in identifiers (timeUs, delaySamples, rateHz), document coordinate/sign conventions, and name nontrivial thresholds as constants or configuration values. Explain why a constraint exists, not just what a line of code does.
+- Use readable test names grouped by subsystem. As the regression suite grows, move the monolithic core_tests.cpp cases to focused test translation units and keep a small runner. Keep build commands, test fixtures and output interpretation discoverable.
+- Keep the directory map in README and AGENTS.md current. Do not add empty architecture scaffolding or duplicate wrappers. Prefer incremental, reviewable refactors with tests over a big-bang rewrite.
+- Introduce a repository-owned formatting configuration and apply it incrementally. Keep formatting-only changes separate from behavioral changes where practical so reviewers can inspect the functional diff.
+- Review every new file for human readability, module boundaries, clear error handling, and documented invariants before requesting a merge.
 
 ## 4. Threading and real-time rules
 
@@ -152,10 +168,26 @@ Read docs/PROTOCOL.md before touching the wire format. Preserve compatibility wi
 - Qt 6 Widgets, QSystemTrayIcon, dialogs, QSettings and QSS. Keep visual styling in resources; no UI framework rewrite without approval.
 - Primary panel: masked room code, Connect/Disconnect, concise connected/peer count state, nonblocking warnings, audio setup, startup setting. Close to tray; explicit Exit ends sharing. Keep advanced settings and diagnostics out of the main panel.
 - Connected means local multicast membership established, not that a peer is online. Never block connection on zero peers. Show local audio errors separately.
-- Audio auto-configuration must preserve the physical source before changing defaults. Manual Select must assign all three Windows recording roles. For the temporary cable, require a matching playback/recording pair; never route to speakers or recursively capture a virtual output.
+- Audio auto-configuration must preserve the physical source before changing defaults. Manual Select must assign all three Windows recording roles. Require a verified native SRV playback/recording pair; never route to speakers or recursively capture a virtual output.
 - Verify endpoint changes. PolicyConfig is currently an unofficial Windows interface; maintain a supported manual Sound settings fallback. Discord/OBS may override Windows defaults.
 - On exit, uninstall, failure, or user-initiated device changes, avoid leaving the user's microphone unusable. Restore previous defaults only when appropriate; do not overwrite subsequent manual choices.
-- Build a native, properly signed WDK virtual audio endpoint as a future milestone. Do not distribute third-party cable binaries without license permission or disable signature enforcement.
+- Deliver the native, properly signed WDK virtual audio endpoint as P0. Do not distribute third-party cable binaries without license permission or disable signature enforcement.
+
+### Installation and removal contract (owner requirement)
+
+Any installed SameRoomVoice component must have a supported removal path. The native Windows product must include a versioned installer and uninstaller; a ZIP containing loose files or a manual driver-install script alone is not a normal release.
+
+- Package the signed native driver, application, required runtime libraries and licenses together. Use a standard Windows installer technology with Apps & Features / Installed apps registration and an identifiable publisher, version and uninstall command. No third-party virtual cable.
+- Request elevation only for installation, removal, or servicing operations that actually require it; the application itself runs as the signed-in user. Never weaken the user's normal host security. A disposable development VM may be explicitly configured by its operator for Microsoft's documented test-signing process; SRV never changes BCD, Secure Boot, HVCI, or security configuration.
+- Validate Windows version, architecture, free space, signature and prerequisite requirements before modifying the system. Install or update only SRV-owned files, device instances, driver packages, registry keys and startup entries.
+- Make installation, repair, upgrade and uninstall idempotent and recoverable. Record completed installation steps, roll back partial failures, handle locked files and pending reboot transparently, and preserve the previous working version where practical.
+- Record previous default recording endpoints independently for console, multimedia and communications roles before changing them. On removal or failed setup, restore only roles still pointing at our endpoint, and only to still-valid prior endpoints. If restoration is unavailable, give the user a clear supported manual recovery path. Never overwrite a user's later manual choice.
+- Stop SRV audio/network workers and release handles before servicing the driver. Remove the owned virtual capture/render device instances and driver package through supported Windows mechanisms. Never delete unrelated drivers or force-remove packages used by another product. Verify the endpoints are gone or report that a reboot is required.
+- The default installation registers a machine-wide Windows Run entry for sign-in launch, with an optional unchecked-by-user installer task. Use the installed executable with --startup; uninstall removes the owned entry. Users may also disable launch in Windows Startup Apps. The app's separate room auto-join setting must not modify the installer-owned startup entry.
+- Remove our application binaries, shortcuts, uninstall registration, auto-start configuration and any SRV-created firewall rule. Offer a clear choice to retain or remove user settings and protected room credentials; default to removing credentials when requested to remove user data. No residual microphone transmission or background service after uninstall.
+- Support signed clean install, upgrade, repair, rollback and uninstall on a clean Windows VM, then repeat on physical Windows systems. Include negative tests (permission denial, interrupted install, missing endpoint, locked driver, repeated install/uninstall, changed default device). Record evidence before marking the installer or uninstaller complete.
+
+Installer source belongs in `packaging/windows/`; see its README for build inputs, safety gates, recovery limits and VM acceptance tests. Never package the current cable-dependent prototype as the native product.
 
 ## 8. Build, test and verification
 
@@ -196,11 +228,26 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [x] Initial Windows x64 CI and artifact packaging configuration (first main build passed).
 
 ### P0 — build and functional Windows prototype
+- [ ] Deliver our own signed native Windows recording endpoint and internal audio transport; no VB-CABLE dependency. See driver-specific checklist.
+  - [x] Portable normalized-float to PCM32 conversion: extrema, half scale, near full scale, tiny values, NaN and infinity passed local GCC C++20 tests (2026-12-05).
+  - [x] Portable PCM32 transport with deterministic bit-exact, overflow, underrun and reset tests; 20,000 randomized operations passed.
+  - [ ] WDK/PortCls WaveRT miniports, INF, endpoint identity, signing, native app routing and physical Windows verification.
+    - [x] WDK x64 build of pinned WaveRT overlay, INF validation and linker succeeded with 0 warnings/errors (run 47570983388, job 145833495530).
+    - [ ] Validate actual stream lifecycle, protected-content handling and DMA freshness in isolated Windows VM. Never release the compile-only driver.
+    - [ ] Validate native endpoint discovery and actual default switching in a Windows VM. Source implements stream-start acknowledgement, per-user journal, conditional startup reactivation and exit/failure/uninstall restoration; COM/runtime acceptance pending.
+  - [ ] Deliver versioned Windows installer and uninstaller as part of the same signed distribution; verify clean install, upgrade, repair, failed-install rollback, complete removal and default-endpoint restoration.
+    - [x] Windows CI run 47568394602: app and SetupAPI helper compile, CTest 3/3, installer syntax passes.
+    - [ ] CI fixture lifecycle regression (real install, app upgrade, repair, uninstall using inert helper); inspect actual run.
+    - [ ] Verify dev-only signed package job (temporary nonexportable cert, SYS/CAT/app/helper/installer/uninstaller; only public CER uploaded).
+    - [ ] Execute native VM smoke test using test-signed package. Hosted CI exercises inert fixture, not kernel installation.
+    - [ ] Driver-changing in-place upgrade with recovery. Current source supports same-driver app upgrade/repair and clean uninstall/reinstall for a changed driver.
+    - [ ] Verify default-enabled sign-in launch (tray-only), opt-out, separately configurable room auto-join, and uninstall removal of startup registration.
+  - [ ] Validate transparent 48 kHz PCM path with no driver effects, avoid local PCM16 conversion, and measure raw quality and end-to-end latency.
 - [x] Compile initial Qt desktop and core with MSVC x64 (run 47561208923, main d016b1c); repeat for later revisions.
 - [ ] Verify CTest on Windows and downloadable ZIP with required Qt/OpenSSL runtime DLLs and plugins.
   - [x] Initial main Windows CTest 1/1 and artifact packaging/upload succeeded (artifact 15951036886); clean-machine dependency verification remains pending.
 - [ ] Run ZIP on a clean Windows PC; validate startup, close-to-tray, explicit exit and no SDK dependency.
-- [ ] Verify physical mic -> SRV -> virtual cable -> Discord/OBS on Windows; test all default input roles, auto/manual setup, recursive-capture guards and supported endpoint formats.
+- [ ] Verify physical mic -> SRV -> native SRV capture endpoint -> Discord/OBS on Windows; test all default input roles, auto/manual setup, recursive-capture guards and supported endpoint formats.
 - [ ] Verify two independent PCs on a real LAN: same code, encrypted discovery/audio, no ACKs, zero-peer Connect, dynamic join/leave and abrupt shutdown with no host dependency.
 - [ ] Verify Disconnect stops reference sharing while local audio remains available; validate mute disclosure and wrong-room isolation.
 - [ ] Test network loss/reconnect, sleep/resume, unplug/replug, default-device changes, sign-in auto-connect and credential persistence.
@@ -210,11 +257,15 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 
 ### P1 — synchronization, DSP and reliability
 - [ ] Separate audio capture/output, networking, crypto, DSP pipeline and GUI into focused modules where appropriate; maintain portable tests.
+  - [ ] Normalize compressed prototype source formatting; split workers and tests without changing behavior.
 - [ ] Add hardware sample counters and stable capture timestamps; separate monotonic scheduling from UTC epochs.
 - [ ] Implement bounded per-peer sequence-aware jitter buffers, loss/reorder handling and stale-reference rejection.
   - [x] Fixed-capacity per-session reference timeline with sequence/timestamp duplicate rejection, reordering, deadline closure and single-use consumption; portable regression passed (2026-12-05). Windows/LAN integration and adaptive jitter remain unverified.
 - [ ] Implement GCC-PHAT or equivalent delay estimation, confidence gating and fractional-sample alignment.
-  - [x] Standalone GCC-PHAT estimator with signed/subsample delay estimates and confidence rejection; deterministic portable tests passed (2026-12-05, source/test commit d77463e). Live speaker-dominance gating, tracking and fractional-delay correction remain pending.
+  - [x] GCC-PHAT estimator with confidence rejection; deterministic tests passed (2026-12-05).
+  - [x] Portable delay tracker and signed cubic fractional interpolation; isolated regression tests passed (PR #2).
+  - [x] Streaming adapter deterministic GCC C++20 regression passed for positive/negative delays, neighbor lookahead and gap invalidation; source blobs verified against tested files.
+  - [ ] Improve streaming speech quality before enabling alignment by default. The 24 s eSpeak fixture regressed from 11.34 to 3.08 dB peer-only error reduction and from 10.51 to -3.99 dB overlap. Preserve default NLMS frame path; expose experimental A/B toggle. Validate real independent clocks and two-PC audio.
 - [ ] Estimate independent microphone sampling-rate offsets; implement asynchronous resampling with drift regression tests.
 - [ ] Add modular ISynchronizer, IVoiceActivityDetector, IReferenceSelector and IPostProcessor contracts as implementations require them.
 - [ ] Implement robust double-talk/local-speaker protection, adaptation freeze/recovery and foreground/background or equivalent safe filter recalibration.
@@ -235,7 +286,7 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Evaluate per-sender session subkeys and durable UUIDs, stronger peer authentication if required, and documented compatibility/version migration.
 - [ ] Improve clock/authentication diagnostics without falsely claiming to distinguish wrong secret from clock mismatch; never block zero-peer connection.
 - [ ] Audit credential storage, microphone sharing boundaries, permission prompts, local-only behavior and accidental recording/logging.
-- [ ] Implement native Windows virtual microphone driver using a supported WDK approach (research SysVAD); design stable driver/user-mode transport.
+- [ ] Complete production driver hardening and supported Windows compatibility tests (native driver delivery is now P0).
 - [ ] Build and properly sign the driver; test installer/uninstaller, Windows security compatibility, endpoint lifecycle and recovery without bypassing signing.
 - [ ] Replace temporary cable-specific UI with single physical-microphone dropdown and automatic SRV endpoint selection.
 - [ ] Verify clean Windows installation, upgrade, rollback/uninstall and restoration of prior system input; remove VB-CABLE dependency.

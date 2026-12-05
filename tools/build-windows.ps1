@@ -19,4 +19,4 @@ Get-ChildItem build/Release/*.dll | Copy-Item -Destination dist/ -Force
 CheckExit
 Copy-Item README.md dist/
 Compress-Archive -Path dist/* -DestinationPath SameRoomVoice-windows-x64.zip -Force
-Write-Host 'Created SameRoomVoice-windows-x64.zip (virtual cable not included).'
+Write-Host 'Created SameRoomVoice-windows-x64.zip (development app only; native driver and installer not included).'

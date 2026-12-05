@@ -32,3 +32,43 @@ The commands above use portable example paths for the tested local build, which 
 ## 2026-12-05 — bounded reference timeline
 
 Source/test commit `73bcb45afede23baeaf7d92db42ba4b814680743`. Linux portable Release build (`SRV_DESKTOP=OFF`): `cmake --build build --parallel 2`, `ctest --test-dir build --output-on-failure`, and `build/srv_tests`. CTest 1/1 passed (0.19 s). New deterministic cases exercise out-of-order insertion, duplicate timestamp/sequence rejection, one-time consumption, late arrival after a missing deadline, heartbeat-induced sequence gaps, half-open window boundaries, bounded overflow, and nonmonotonic target rejection. All existing core checks passed. Remote source blob IDs match the locally tested timeline and test sources; the Qt integration was edited but not compiled. Live LAN, independent clocks, and Windows validation remain pending. The earlier eSpeak benchmark was not rerun for this scheduling-only change.
+
+## 2026-12-05 — native audio development
+
+Local GCC C++20 checks passed for PCM32 conversion (extrema, half scale, near full scale, tiny values, NaN/infinity) and the PCM ring regression (20,000 randomized operations). The WaveRT preparation failed initially on the upstream UTF-16 INX; BOM-aware handling fixed that and the overlay was successfully prepared on Actions run 47567826606. WDK restore and the upstream utility/filter libraries built, but the main driver target stopped at TRK0005 (stampinf.exe not found). Added explicit WDK tool discovery and StampInfToolPath; revalidation pending. Installer syntax validation now uses inert placeholder files and a compile-only guard that rejects installation. No signed driver, installation, endpoint operation, or physical microphone test is established by these checks.
+
+### Windows CI run 47568394602 (b064d6d)
+
+Desktop job completed successfully: Inno compiler-only fixture, MSVC Qt app and SetupAPI helper, CTest 3/3 (core, PCM ring and PCM conversion), and artifact upload. Native job failed: StampInf succeeded but DPVerifier tried x86\\InfVerif.dll (0x8007007E), and minwavertstream.cpp introduced user CRT header macro conflicts (C4083/C4005 under /WX). Change the MSBuild host to amd64 and compile the PCM ring using WDK LONG/SIZE_T without user CRT includes. No warning suppression or INF validation bypass. Native build and runtime validation remain pending.
+
+### Native driver compile success — 2026-12-05
+
+Actions run 47570983388 job 145833495530: amd64 MSBuild, WDK 10.0.28000.3231, INF validation, link and package build completed, 0 warnings and 0 errors. SameRoomVoiceAudio.sys was produced. No kernel load, audio endpoint or native installation test was performed. Later source adds default-role journaling, same-package repair/app upgrade, and an Inno lifecycle fixture; their verification is pending.
+
+## 2026-12-05 — Windows build #1
+
+Main commit d016b1ce61407274300afa1631b5639a52cb84ea; [GitHub Actions run 47561208923](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47561208923). MSVC x64 Qt desktop/core compilation, Windows CTest 1/1 (0.35 s), packaging and artifact upload succeeded. Clean-machine startup, physical audio devices, virtual cable and LAN behavior have not been tested. This result applies to the original main revision only.
+
+## 2026-12-05 — standalone delay estimation, tracking and fractional alignment
+
+Portable regression suite passed. Tested source blobs match the uploaded modules and tests. GCC-PHAT covers positive and negative delays, noise, inverted polarity, fractional estimates and invalid/ambiguous inputs. Delay tracking covers dominance gating, consistent-observation lock, bounded update, outlier rejection and expiry. Fractional alignment covers integer and signed fractional shifts, missing neighbors and invalid inputs without partial output. The tracker/aligner tests are in tests/core_tests.cpp (commit 97a35315). No live-pipeline integration is claimed.
+
+Reproduce the generated-speech probe with the original fixture:
+
+```sh
+cmake -S . -B build -DSRV_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+python tools/speech_test.py build/srv_wav out/speech
+build/srv_alignment_probe out/speech/03_local_mixed.wav out/speech/04_peer_reference.wav out/speech/01_local_clean.wav out/speech/02_peer_clean.wav
+```
+
+In the controlled 24-second fixture, the tracker held a lock within two samples of the known 96-sample path for 597 of 835 peer-only frames, with no incorrect locked estimates in that region. The result does not prove correct speaker identity in a real room, and does not measure improved live cancellation. This probe is a diagnostic, not a release gate.
+
+## Combined stack
+
+PR #2 isolated tests and human-readable conventions are preserved. The streaming alignment integration has a new deterministic test covering both signed shifts, contiguous neighbors, missing-frame resets and timeline lookahead. Combined CI validation pending; no physical speech or driver-runtime result claimed.
+
+### Combined streaming alignment regression
+
+The standalone Windows PR #2 build (run 47572615148) compiled and passed CTest 1/1; artifact uploaded. The streaming integration test passed locally under GCC C++20 -O2 -Wall -Wextra -Wpedantic -Werror; GCC-PHAT, DelayTracker, FractionalAligner, ReferenceSynchronizer, ReferenceTimeline and the test source blobs matched the tested copies. In a diagnostic on the existing 24-second eSpeak fixture with ideal contiguous frame timing, passing all frames through ReferenceSynchronizer then resetting NLMS on coordinate changes yielded 3.08 dB peer-only error reduction, -3.99 dB simultaneous-speech error reduction, and approximately 0 dB local-only level change. Baseline results using the same quantized WAV stems: 11.34 dB peer-only and 10.51 dB overlap. 1463/2400 frames were locked; 13 coordinate changes. This is a regression, not evidence of improved speech isolation. The GUI therefore exposes alignment as an opt-in diagnostic, preserving unshifted baseline cancellation by default. Neither synthetic measurement establishes physical-room quality.

@@ -1,6 +1,9 @@
 #include "app/Engine.hpp"
 #include "protocol/RoomCipher.hpp"
 #include "network/ReferenceTimeline.hpp"
+#include "dsp/algorithms/synchronization/ReferenceSynchronizer.hpp"
+#include "platform/windows/NativeEndpoints.hpp"
+#include "audio/PcmConversion.hpp"
 #include <QAudioSource>
 #include <QAudioSink>
 #include <QAudioFormat>
@@ -21,7 +24,25 @@
 namespace srv {
 namespace {using namespace std::chrono_literals;
 std::int64_t nowUs(){return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
-QAudioFormat formatFor(const QAudioDevice& d){QAudioFormat f;f.setSampleRate(sampleRate);f.setChannelCount(1);f.setSampleFormat(QAudioFormat::Int16);if(d.isFormatSupported(f))return f;f.setChannelCount(2);if(d.isFormatSupported(f))return f;return {};}
+QAudioFormat inputFormatFor(const QAudioDevice& device) {
+    QAudioFormat format;
+    format.setSampleRate(sampleRate);
+    for (auto sampleFormat : {QAudioFormat::Float, QAudioFormat::Int32, QAudioFormat::Int16}) {
+        format.setSampleFormat(sampleFormat);
+        for (int channels : {1, 2}) {
+            format.setChannelCount(channels);
+            if (device.isFormatSupported(format)) return format;
+        }
+    }
+    return {};
+}
+QAudioFormat nativeOutputFormatFor(const QAudioDevice& device) {
+    QAudioFormat format;
+    format.setSampleRate(sampleRate);
+    format.setChannelCount(2);
+    format.setSampleFormat(QAudioFormat::Int32);
+    return device.isFormatSupported(format) ? format : QAudioFormat{};
+}
 std::int16_t pcm(float x){return static_cast<std::int16_t>(std::lrint(std::clamp(x,-1.f,.999969f)*32768.f));}
 }
 class AudioWorker final:public QObject {
@@ -29,12 +50,12 @@ class AudioWorker final:public QObject {
 public:
  AudioWorker(Shared& sh,Engine* e):s(sh),owner(e){}
  void stop(){s.audioReady=false;if(timer){timer->stop();delete timer;timer=nullptr;}if(source){source->stop();delete source;source=nullptr;}if(sink){sink->stop();delete sink;sink=nullptr;}in=out=nullptr;pending.clear();writePending.clear();nextTime=0;}
- void start(QAudioDevice input,QAudioDevice output){stop();if(input.isNull()||output.isNull()){emit owner->notice("Select a physical microphone and a virtual cable playback device.");return;}inFmt=formatFor(input);outFmt=formatFor(output);if(!inFmt.isValid()||!outFmt.isValid()){emit owner->notice("Both devices must support 48 kHz PCM16 mono or stereo. Check Windows sound format.");return;}
-  source=new QAudioSource(input,inFmt,this);sink=new QAudioSink(output,outFmt,this);source->setBufferSize(4*blockSize*inFmt.bytesPerFrame());sink->setBufferSize(4*blockSize*outFmt.bytesPerFrame());in=source->start();out=sink->start();if(!in||!out){stop();emit owner->notice("Could not open selected audio devices.");return;}s.audioReady=true;
+ void start(QAudioDevice input,QAudioDevice output){stop();if(input.isNull()||output.isNull()||!isExternalCaptureEndpoint(input.id())||!isNativeRenderEndpoint(output.id())){emit owner->notice("Native endpoint or microphone could not be verified; audio remains stopped.");return;}inFmt=inputFormatFor(input);outFmt=nativeOutputFormatFor(output);if(!inFmt.isValid()||!outFmt.isValid()){emit owner->notice("48 kHz microphone input and native stereo PCM32 output are required.");return;}
+  source=new QAudioSource(input,inFmt,this);sink=new QAudioSink(output,outFmt,this);source->setBufferSize(4*blockSize*inFmt.bytesPerFrame());sink->setBufferSize(4*blockSize*outFmt.bytesPerFrame());in=source->start();out=sink->start();if(!in||!out||source->error()!=QAudio::NoError||sink->error()!=QAudio::NoError||source->state()==QAudio::StoppedState||sink->state()==QAudio::StoppedState){stop();emit owner->notice("Could not open selected audio devices.");return;}s.audioReady=true;
   connect(in,&QIODevice::readyRead,this,[this]{capture();});timer=new QTimer(this);timer->setTimerType(Qt::PreciseTimer);timer->setInterval(3);connect(timer,&QTimer::timeout,this,[this]{capture();play();if(source->state()==QAudio::StoppedState||sink->state()==QAudio::StoppedState){s.audioReady=false;}});timer->start();}
  void capture(){if(!in||!s.audioReady)return;pending+=in->readAll();const int stride=inFmt.bytesPerFrame(),bytes=blockSize*stride;if(pending.size()>bytes*20){pending.remove(0,pending.size()-bytes*4);nextTime=0;++s.dropped;}const auto estimated=nowUs()-static_cast<std::int64_t>(pending.size()/stride)*1000000/sampleRate;if(!nextTime||std::llabs(nextTime-estimated)>100000)nextTime=estimated; // estimate capture clock from delivered buffers; not hardware timestamps
-  while(pending.size()>=bytes){TimedFrame f;f.timeUs=nextTime;nextTime+=10000;auto p=reinterpret_cast<const uchar*>(pending.constData());for(int i=0;i<blockSize;i++){float sum=0;for(int c=0;c<inFmt.channelCount();c++)sum+=qFromLittleEndian<qint16>(p+i*stride+c*2)/32768.f;f.samples[i]=sum/inFmt.channelCount();}pending.remove(0,bytes);if(!s.capture.push(f))++s.dropped;}}
- void play(){if(!out||!s.audioReady)return;TimedFrame f;while(s.output.pop(f)){if(writePending.size()>outFmt.bytesPerFrame()*blockSize*6){writePending.clear();++s.dropped;}QByteArray bytes(blockSize*outFmt.bytesPerFrame(), char(0));auto p=reinterpret_cast<uchar*>(bytes.data());for(int i=0;i<blockSize;i++)for(int c=0;c<outFmt.channelCount();c++)qToLittleEndian<qint16>(pcm(f.samples[i]),p+i*outFmt.bytesPerFrame()+2*c);writePending+=bytes;}if(!writePending.isEmpty()){auto n=out->write(writePending.constData(),std::max<qint64>(0,std::min<qint64>(writePending.size(),sink->bytesFree())));if(n>0)writePending.remove(0,n);}}
+  while(pending.size()>=bytes){TimedFrame f;f.timeUs=nextTime;nextTime+=10000;auto p=reinterpret_cast<const uchar*>(pending.constData());for(int i=0;i<blockSize;i++){float sum=0;for(int c=0;c<inFmt.channelCount();c++){const float value=inFmt.normalizedSampleValue(p+i*stride+c*inFmt.bytesPerSample());if(std::isfinite(value))sum+=value;}f.samples[i]=sum/inFmt.channelCount();}pending.remove(0,bytes);if(!s.capture.push(f))++s.dropped;}}
+ void play(){if(!out||!s.audioReady)return;TimedFrame f;while(s.output.pop(f)){if(writePending.size()>outFmt.bytesPerFrame()*blockSize*6){writePending.clear();++s.dropped;}QByteArray bytes(blockSize*outFmt.bytesPerFrame(), char(0));auto p=reinterpret_cast<uchar*>(bytes.data());for(int i=0;i<blockSize;i++)for(int c=0;c<outFmt.channelCount();c++)qToLittleEndian<qint32>(floatToPcm32(f.samples[i]),p+i*outFmt.bytesPerFrame()+4*c);writePending+=bytes;}if(!writePending.isEmpty()){auto n=out->write(writePending.constData(),std::max<qint64>(0,std::min<qint64>(writePending.size(),sink->bytesFree())));if(n>0)writePending.remove(0,n);}}
 };
 class NetworkWorker final:public QObject {
  Shared& s; Engine* owner; QUdpSocket* socket=nullptr; QTimer* timer=nullptr; std::unique_ptr<RoomCipher> cipher; QHostAddress group; std::uint64_t session=0; std::uint32_t sequence=0; bool requested=false; std::int64_t nextHeartbeat=0,nextRetry=0; static constexpr quint16 port=45862;
@@ -54,20 +75,151 @@ public:
 };
 Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,this)),network_(new NetworkWorker(shared_,this)){
  audio_->moveToThread(&audioThread_);network_->moveToThread(&networkThread_);connect(&audioThread_,&QThread::finished,audio_,&QObject::deleteLater);connect(&networkThread_,&QThread::finished,network_,&QObject::deleteLater);audioThread_.start();networkThread_.start();
- dsp_=std::jthread([this](std::stop_token stop){auto filter=makeFilter("nlms");std::deque<TimedFrame> local;struct PeerTimeline {ReferenceTimeline timeline; std::chrono::steady_clock::time_point last;};std::map<std::uint64_t,PeerTimeline> remote;unsigned gen=0;bool previousReady=false;while(!stop.stop_requested()){bool work=false;TimedFrame f;auto g=shared_.generation.load();bool ready=shared_.audioReady.load();if(g!=gen||ready!=previousReady){gen=g;previousReady=ready;local.clear();remote.clear();filter->reset();while(shared_.receive.pop(f)){};}
-  const auto steadyNow=std::chrono::steady_clock::now();
-  for(auto it=remote.begin();it!=remote.end();){if(steadyNow-it->second.last>5s)it=remote.erase(it);else ++it;}
-  while(shared_.receive.pop(f)){work=true;if(!shared_.joined||!ready)continue;if(!remote.contains(f.session)&&remote.size()>=64)continue;auto& peer=remote[f.session];peer.last=std::chrono::steady_clock::now();peer.timeline.insert({f.sequence,f.timeUs,f.samples});}
-  while(shared_.capture.pop(f)){work=true;if(!ready)continue;if(shared_.joined&&!shared_.transmit.push(f))++shared_.dropped;local.push_back(f);}
-  // Fixed 40 ms local lookahead gives reference packets time to arrive. Wall-clock timestamps are a prototype only.
-  while(!local.empty()&&nowUs()-local.front().timeUs>=40000){work=true;auto x=local.front();local.pop_front();std::array<Samples,8> aligned{};std::array<Reference,8> refs{};std::size_t n=0;
-   for(auto& [id,peer]:remote){Samples candidate{};if(peer.timeline.take(x.timeUs-3000,candidate)&&n<refs.size()&&shared_.joined){aligned[n]=candidate;refs[n]={id,&aligned[n]};++n;}}
-   TimedFrame y=x;if(!shared_.bypass&&n)filter->process(x.samples,std::span(refs.data(),n),y.samples);else filter->process(x.samples,{},y.samples);if(!shared_.output.push(y))++shared_.dropped;}
-  if(!work)std::this_thread::sleep_for(1ms);
- }});
+    dsp_ = std::jthread([this](std::stop_token stop) {
+        auto filter = makeFilter("nlms");
+        GccPhat estimator;
+        std::deque<TimedFrame> local;
+        struct Peer {
+            ReferenceTimeline timeline;
+            ReferenceSynchronizer synchronizer;
+            std::chrono::steady_clock::time_point last;
+        };
+        std::map<std::uint64_t, Peer> remote;
+        unsigned generation = 0;
+        bool previousReady = false;
+        bool previousBypass = false;
+        bool previousAlignment = false;
+        std::int64_t lastLocalUs = 0;
+
+        while (!stop.stop_requested()) {
+            bool work = false;
+            TimedFrame frame;
+            const auto currentGeneration = shared_.generation.load();
+            const bool ready = shared_.audioReady.load();
+            const bool bypass = shared_.bypass.load();
+            const bool experimentalAlignment = shared_.experimentalAlignment.load();
+            if (currentGeneration != generation || ready != previousReady) {
+                generation = currentGeneration;
+                previousReady = ready;
+                local.clear();
+                remote.clear();
+                filter->reset();
+                lastLocalUs = 0;
+                while (shared_.receive.pop(frame)) {}
+            }
+            if (bypass != previousBypass || experimentalAlignment != previousAlignment) {
+                previousBypass = bypass;
+                previousAlignment = experimentalAlignment;
+                filter->reset();
+                for (auto& [id, peer] : remote) peer.synchronizer.missing();
+            }
+
+            const auto steadyNow = std::chrono::steady_clock::now();
+            for (auto it = remote.begin(); it != remote.end();) {
+                if (steadyNow - it->second.last > 5s) it = remote.erase(it);
+                else ++it;
+            }
+            while (shared_.receive.pop(frame)) {
+                work = true;
+                if (!shared_.joined || !ready) continue;
+                if (!remote.contains(frame.session) && remote.size() >= 64) continue;
+                auto& peer = remote[frame.session];
+                peer.last = std::chrono::steady_clock::now();
+                peer.timeline.insert({frame.sequence, frame.timeUs, frame.samples});
+            }
+            while (shared_.capture.pop(frame)) {
+                work = true;
+                if (!ready) continue;
+                // Reset timelines on a local timestamp discontinuity.
+                if (lastLocalUs && frame.timeUs != lastLocalUs + 10000) {
+                    local.clear();
+                    remote.clear();
+                    filter->reset();
+                }
+                lastLocalUs = frame.timeUs;
+                if (shared_.joined && !shared_.transmit.push(frame)) ++shared_.dropped;
+                if (local.size() >= 16) {
+                    local.clear();
+                    remote.clear();
+                    filter->reset();
+                    ++shared_.dropped;
+                }
+                local.push_back(frame);
+            }
+
+            // Fixed 40 ms local lookahead. Sample-level alignment cannot yet
+            // compensate for arbitrary wall-clock offsets or hardware drift.
+            while (!local.empty() && nowUs() - local.front().timeUs >= 40000) {
+                work = true;
+                const auto input = local.front();
+                local.pop_front();
+                struct Candidate {
+                    std::uint64_t id = 0;
+                    Peer* peer = nullptr;
+                    ReferenceTimeline::Frame frame{};
+                    float energy = 0.f;
+                };
+                std::array<Candidate, 8> candidates{};
+                std::array<Samples, 8> aligned{};
+                std::array<Reference, 8> references{};
+                std::size_t count = 0;
+                bool coordinatesChanged = false;
+                for (auto& [id, peer] : remote) {
+                    ReferenceTimeline::Frame candidate{};
+                    if (!peer.timeline.takeFrame(input.timeUs - 3000, candidate) ||
+                        count == candidates.size() || bypass || !shared_.joined) {
+                        coordinatesChanged |= peer.synchronizer.missing();
+                        continue;
+                    }
+                    candidates[count++] = {id, &peer, candidate,
+                        ReferenceSynchronizer::meanSquare(candidate.samples)};
+                }
+
+                std::size_t usable = 0;
+                for (std::size_t i = 0; i < count; ++i) {
+                    auto& candidate = candidates[i];
+                    if (!experimentalAlignment) {
+                        aligned[usable] = candidate.frame.samples;
+                        references[usable] = {candidate.id, &aligned[usable]};
+                        ++usable;
+                        continue;
+                    }
+                    float competingEnergy = 0.f;
+                    for (std::size_t j = 0; j < count; ++j)
+                        if (i != j) competingEnergy = std::max(competingEnergy, candidates[j].energy);
+
+                    ReferenceTimeline::Frame next{};
+                    const auto* lookahead = candidate.peer->timeline.nextContiguous(candidate.frame, next)
+                        ? &next : nullptr;
+                    const auto result = candidate.peer->synchronizer.process(estimator, input.samples,
+                        candidate.frame, lookahead, competingEnergy, aligned[usable]);
+                    coordinatesChanged |= result.coordinatesChanged;
+                    if (result.available) {
+                        references[usable] = {candidate.id, &aligned[usable]};
+                        ++usable;
+                    }
+                }
+                // A shifted reference invalidates the old FIR coordinate
+                // system. Reset before using the changed reference, rather
+                // than applying coefficients learned at the old offset.
+                if (coordinatesChanged) filter->reset();
+                TimedFrame output = input;
+                filter->process(input.samples, std::span(references.data(), usable), output.samples);
+                if (!shared_.output.push(output)) ++shared_.dropped;
+            }
+            if (!work) std::this_thread::sleep_for(1ms);
+        }
+    });
 }
 Engine::~Engine(){QMetaObject::invokeMethod(network_,[this]{network_->stop();},Qt::BlockingQueuedConnection);QMetaObject::invokeMethod(audio_,[this]{audio_->stop();},Qt::BlockingQueuedConnection);dsp_.request_stop();dsp_.join();networkThread_.quit();audioThread_.quit();networkThread_.wait();audioThread_.wait();}
-void Engine::configureAudio(QAudioDevice input,QAudioDevice output){QMetaObject::invokeMethod(audio_,[this,input,output]{audio_->start(input,output);},Qt::QueuedConnection);}
+quint64 Engine::configureAudio(QAudioDevice input, QAudioDevice output) {
+    const auto request = ++nextAudioRequest_;
+    QMetaObject::invokeMethod(audio_, [this,input,output,request] {
+        audio_->start(input,output);
+        emit audioConfigured(request,shared_.audioReady.load());
+    },Qt::QueuedConnection);
+    return request;
+}
 void Engine::connectRoom(QString code){QMetaObject::invokeMethod(network_,[this,code]{network_->start(code);},Qt::QueuedConnection);}
 void Engine::disconnectRoom(){QMetaObject::invokeMethod(network_,[this]{network_->stop();},Qt::QueuedConnection);}
 }

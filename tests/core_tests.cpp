@@ -3,6 +3,8 @@
 #include "protocol/RoomCipher.hpp"
 #include "network/ReferenceTimeline.hpp"
 #include "dsp/algorithms/synchronization/gcc_phat/GccPhat.hpp"
+#include "dsp/algorithms/synchronization/DelayTracker.hpp"
+#include "dsp/algorithms/synchronization/FractionalAligner.hpp"
 #include <limits>
 #include <iostream>
 #include <stdexcept>
@@ -11,6 +13,37 @@
 #include <thread>
 #define CHECK(x) do{if(!(x))throw std::runtime_error("check failed: " #x);}while(0)
 namespace {
+void alignmentRegression(){
+ using namespace srv;
+ DelayTracker tracker;
+ auto estimate=[](float delay){return GccPhat::Estimate{true,delay,.8f,4.f,.9f};};
+ // Local-dominant and competing-peer frames cannot acquire a lock.
+ for(int i=0;i<5;++i){CHECK(!tracker.observe(estimate(10),.2f,.1f).locked);CHECK(!tracker.observe(estimate(10),.01f,.1f,.08f).locked);}
+ CHECK(!tracker.observe(estimate(20),.01f,.1f).locked);
+ CHECK(!tracker.observe(estimate(20.5f),.01f,.1f).locked);
+ CHECK(!tracker.observe({},.01f,.1f).locked);
+ CHECK(!tracker.observe(estimate(-30),.01f,.1f).locked);
+ CHECK(!tracker.observe(estimate(-30.5f),.01f,.1f).locked);
+ auto state=tracker.observe(estimate(-29.5f),.01f,.1f);CHECK(state.locked);CHECK(std::abs(state.delaySamples+30)<.01f);
+ state=tracker.observe(estimate(-27),.01f,.1f);CHECK(state.locked);CHECK(std::abs(state.delaySamples+29.5f)<.01f);
+ state=tracker.observe(estimate(50),.01f,.1f);CHECK(state.locked&&state.ageBlocks==1);CHECK(std::abs(state.delaySamples+29.5f)<.01f);
+ for(unsigned i=1;i<DelayTracker::expiryBlocks-1;++i)CHECK(tracker.observe({},0,0).locked);
+ CHECK(!tracker.observe({},0,0).locked);
+ tracker.reset();CHECK(!tracker.state().locked);
+ Samples prev{},cur{},next{},out{};
+ auto signal=[](double n){return static_cast<float>(.6*std::sin(n*.12)+.2*std::cos(n*.25));};
+ for(int i=0;i<blockSize;++i){prev[i]=signal(i-blockSize);cur[i]=signal(i);next[i]=signal(i+blockSize);}
+ CHECK(FractionalAligner::align(nullptr,cur,nullptr,0,out));CHECK(out==cur);
+ for(float delay:{-117.4f,-.25f,0.f,.75f,83.6f}){
+  CHECK(FractionalAligner::align(&prev,cur,&next,delay,out));
+  double err=0;for(int i=0;i<blockSize;++i){const auto e=out[i]-signal(i-delay);err+=e*e;}CHECK(std::sqrt(err/blockSize)<.0002);
+ }
+ const auto saved=out;CHECK(!FractionalAligner::align(nullptr,cur,&next,1.25f,out));CHECK(out==saved);
+ CHECK(!FractionalAligner::align(&prev,cur,nullptr,-1.25f,out));CHECK(out==saved);
+ CHECK(!FractionalAligner::align(&prev,cur,&next,239.f,out));CHECK(out==saved);
+ cur[0]=std::numeric_limits<float>::quiet_NaN();CHECK(!FractionalAligner::align(&prev,cur,&next,0,out));CHECK(out==saved);
+ std::cout<<"PASS: delay tracking, dominance gating, outlier rejection, expiry, signed fractional alignment and missing-block safety\n";
+}
 void gccPhatRegression(){
  using namespace srv;
  GccPhat estimator;Samples local{},reference{};
@@ -76,7 +109,7 @@ void referenceGapRegression(){
  std::cout<<"PASS: short reference gap retention, stale history exclusion, expiry and capacity replacement\n";
 }
 }
-int main(){try{gccPhatRegression();timelineRegression();referenceGapRegression();using namespace srv;auto p=makeFilter("nlms");Samples x{},y{},ref{};x.fill(.2f);p->process(x,{},y);CHECK(x==y);auto bypass=makeFilter("passthrough");Reference r{1,&ref};bypass->process(x,std::span(&r,1),y);CHECK(x==y);
+int main(){try{alignmentRegression();gccPhatRegression();timelineRegression();referenceGapRegression();using namespace srv;auto p=makeFilter("nlms");Samples x{},y{},ref{};x.fill(.2f);p->process(x,{},y);CHECK(x==y);auto bypass=makeFilter("passthrough");Reference r{1,&ref};bypass->process(x,std::span(&r,1),y);CHECK(x==y);
  std::mt19937 rng(12);std::uniform_real_distribution<float> rand(-.5f,.5f);double before=0,after=0;for(int k=0;k<150;k++){for(int i=0;i<blockSize;i++){ref[i]=rand(rng);x[i]=ref[i]*.25f;}p->process(x,std::span(&r,1),y);if(k>100)for(int i=0;i<blockSize;i++){before+=x[i]*x[i];after+=y[i]*y[i];}}CHECK(after<before*.03);p->process(x,{},y);CHECK(x==y);std::cout<<"NLMS synthetic attenuation: "<<10*log10(before/after)<<" dB\n";
  SpscQueue<int,8> q;for(int i=0;i<7;i++)CHECK(q.push(i));CHECK(!q.push(7));int n;for(int i=0;i<7;i++){CHECK(q.pop(n));CHECK(n==i);}CHECK(!q.pop(n));std::jthread producer([&]{for(int i=0;i<100000;i++)while(!q.push(i))std::this_thread::yield();});for(int i=0;i<100000;i++){while(!q.pop(n))std::this_thread::yield();CHECK(n==i);}producer.join();
  auto code=generateRoomCode();RoomCipher a(code),b(code),wrong(generateRoomCode());auto id=randomSession();std::vector<uint8_t> data{1,2,3,4};auto bytes=a.seal(id,3,100,data);Packet packet;CHECK(b.open(bytes,100,packet));CHECK(packet.payload==data&&packet.session==id&&packet.sequence==3);CHECK(b.open(bytes,101,packet));CHECK(!b.open(bytes,102,packet));CHECK(!wrong.open(bytes,100,packet));bytes.back()^=1;CHECK(!b.open(bytes,100,packet));CHECK(a.multicastGroup()==b.multicastGroup());ReplayWindow w;CHECK(w.accept(20));CHECK(!w.accept(20));CHECK(w.accept(18));CHECK(!w.accept(18));CHECK(w.accept(100));CHECK(!w.accept(20));std::cout<<"PASS: passthrough, adaptive FIR, SPSC ordering, authenticated encryption, wrong key, tamper, epoch and replay tests\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -1,6 +1,39 @@
 #include <QApplication>
 #include <QFile>
-#include <QSystemTrayIcon>
 #include <QMessageBox>
+#include <QSystemTrayIcon>
+#include <QDir>
+#include <QLockFile>
+#include <QStandardPaths>
+#include "platform/WindowsSetup.hpp"
+
 #include "app/Tray.hpp"
-int main(int argc,char** argv){QApplication app(argc,argv);app.setOrganizationName("SameRoomVoice");app.setApplicationName("SameRoomVoice");app.setQuitOnLastWindowClosed(false);QFile qss(":/styles/dark.qss");if(qss.open(QIODevice::ReadOnly))app.setStyleSheet(QString::fromUtf8(qss.readAll()));if(!QSystemTrayIcon::isSystemTrayAvailable()){QMessageBox::critical(nullptr,"SameRoomVoice","A system tray is required.");return 1;}srv::Tray tray;return app.exec();}
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    app.setOrganizationName("SameRoomVoice");
+    app.setApplicationName("SameRoomVoice");
+    app.setQuitOnLastWindowClosed(false);
+
+    const auto stateDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (stateDir.isEmpty() || !QDir().mkpath(stateDir)) return 1;
+    QLockFile lock(stateDir + "/app.lock");
+    if (!lock.tryLock(0)) return 1;
+    if (app.arguments().contains("--restore-defaults")) {
+        QString detail;
+        return srv::restoreDefaultCapture(detail, true) ? 0 : 1;
+    }
+
+    QFile qss(":/styles/dark.qss");
+    if (qss.open(QIODevice::ReadOnly)) {
+        app.setStyleSheet(QString::fromUtf8(qss.readAll()));
+    }
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+        QMessageBox::critical(nullptr, "SameRoomVoice", "A system tray is required.");
+        return 1;
+    }
+
+    const bool startInTray = app.arguments().contains("--startup");
+    srv::Tray tray(startInTray);
+    return app.exec();
+}
