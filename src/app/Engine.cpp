@@ -1,6 +1,7 @@
 #include "app/Engine.hpp"
 #include "protocol/RoomCipher.hpp"
 #include "network/ReferenceTimeline.hpp"
+#include "dsp/algorithms/synchronization/ReferenceSynchronizer.hpp"
 #include "platform/windows/NativeEndpoints.hpp"
 #include "audio/PcmConversion.hpp"
 #include <QAudioSource>
@@ -74,17 +75,132 @@ public:
 };
 Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,this)),network_(new NetworkWorker(shared_,this)){
  audio_->moveToThread(&audioThread_);network_->moveToThread(&networkThread_);connect(&audioThread_,&QThread::finished,audio_,&QObject::deleteLater);connect(&networkThread_,&QThread::finished,network_,&QObject::deleteLater);audioThread_.start();networkThread_.start();
- dsp_=std::jthread([this](std::stop_token stop){auto filter=makeFilter("nlms");std::deque<TimedFrame> local;struct PeerTimeline {ReferenceTimeline timeline; std::chrono::steady_clock::time_point last;};std::map<std::uint64_t,PeerTimeline> remote;unsigned gen=0;bool previousReady=false;while(!stop.stop_requested()){bool work=false;TimedFrame f;auto g=shared_.generation.load();bool ready=shared_.audioReady.load();if(g!=gen||ready!=previousReady){gen=g;previousReady=ready;local.clear();remote.clear();filter->reset();while(shared_.receive.pop(f)){};}
-  const auto steadyNow=std::chrono::steady_clock::now();
-  for(auto it=remote.begin();it!=remote.end();){if(steadyNow-it->second.last>5s)it=remote.erase(it);else ++it;}
-  while(shared_.receive.pop(f)){work=true;if(!shared_.joined||!ready)continue;if(!remote.contains(f.session)&&remote.size()>=64)continue;auto& peer=remote[f.session];peer.last=std::chrono::steady_clock::now();peer.timeline.insert({f.sequence,f.timeUs,f.samples});}
-  while(shared_.capture.pop(f)){work=true;if(!ready)continue;if(shared_.joined&&!shared_.transmit.push(f))++shared_.dropped;local.push_back(f);}
-  // Fixed 40 ms local lookahead gives reference packets time to arrive. Wall-clock timestamps are a prototype only.
-  while(!local.empty()&&nowUs()-local.front().timeUs>=40000){work=true;auto x=local.front();local.pop_front();std::array<Samples,8> aligned{};std::array<Reference,8> refs{};std::size_t n=0;
-   for(auto& [id,peer]:remote){Samples candidate{};if(peer.timeline.take(x.timeUs-3000,candidate)&&n<refs.size()&&shared_.joined){aligned[n]=candidate;refs[n]={id,&aligned[n]};++n;}}
-   TimedFrame y=x;if(!shared_.bypass&&n)filter->process(x.samples,std::span(refs.data(),n),y.samples);else filter->process(x.samples,{},y.samples);if(!shared_.output.push(y))++shared_.dropped;}
-  if(!work)std::this_thread::sleep_for(1ms);
- }});
+    dsp_ = std::jthread([this](std::stop_token stop) {
+        auto filter = makeFilter("nlms");
+        GccPhat estimator;
+        std::deque<TimedFrame> local;
+        struct Peer {
+            ReferenceTimeline timeline;
+            ReferenceSynchronizer synchronizer;
+            std::chrono::steady_clock::time_point last;
+        };
+        std::map<std::uint64_t, Peer> remote;
+        unsigned generation = 0;
+        bool previousReady = false;
+        bool previousBypass = false;
+        std::int64_t lastLocalUs = 0;
+
+        while (!stop.stop_requested()) {
+            bool work = false;
+            TimedFrame frame;
+            const auto currentGeneration = shared_.generation.load();
+            const bool ready = shared_.audioReady.load();
+            const bool bypass = shared_.bypass.load();
+            if (currentGeneration != generation || ready != previousReady) {
+                generation = currentGeneration;
+                previousReady = ready;
+                local.clear();
+                remote.clear();
+                filter->reset();
+                lastLocalUs = 0;
+                while (shared_.receive.pop(frame)) {}
+            }
+            if (bypass != previousBypass) {
+                previousBypass = bypass;
+                filter->reset();
+                for (auto& [id, peer] : remote) peer.synchronizer.missing();
+            }
+
+            const auto steadyNow = std::chrono::steady_clock::now();
+            for (auto it = remote.begin(); it != remote.end();) {
+                if (steadyNow - it->second.last > 5s) it = remote.erase(it);
+                else ++it;
+            }
+            while (shared_.receive.pop(frame)) {
+                work = true;
+                if (!shared_.joined || !ready) continue;
+                if (!remote.contains(frame.session) && remote.size() >= 64) continue;
+                auto& peer = remote[frame.session];
+                peer.last = std::chrono::steady_clock::now();
+                peer.timeline.insert({frame.sequence, frame.timeUs, frame.samples});
+            }
+            while (shared_.capture.pop(frame)) {
+                work = true;
+                if (!ready) continue;
+                // Reset timelines on a local timestamp discontinuity.
+                if (lastLocalUs && frame.timeUs != lastLocalUs + 10000) {
+                    local.clear();
+                    remote.clear();
+                    filter->reset();
+                }
+                lastLocalUs = frame.timeUs;
+                if (shared_.joined && !shared_.transmit.push(frame)) ++shared_.dropped;
+                if (local.size() >= 16) {
+                    local.clear();
+                    remote.clear();
+                    filter->reset();
+                    ++shared_.dropped;
+                }
+                local.push_back(frame);
+            }
+
+            // Fixed 40 ms local lookahead. Sample-level alignment cannot yet
+            // compensate for arbitrary wall-clock offsets or hardware drift.
+            while (!local.empty() && nowUs() - local.front().timeUs >= 40000) {
+                work = true;
+                const auto input = local.front();
+                local.pop_front();
+                struct Candidate {
+                    std::uint64_t id = 0;
+                    Peer* peer = nullptr;
+                    ReferenceTimeline::Frame frame{};
+                    float energy = 0.f;
+                };
+                std::array<Candidate, 8> candidates{};
+                std::array<Samples, 8> aligned{};
+                std::array<Reference, 8> references{};
+                std::size_t count = 0;
+                bool coordinatesChanged = false;
+                for (auto& [id, peer] : remote) {
+                    ReferenceTimeline::Frame candidate{};
+                    if (!peer.timeline.takeFrame(input.timeUs - 3000, candidate) ||
+                        count == candidates.size() || bypass || !shared_.joined) {
+                        coordinatesChanged |= peer.synchronizer.missing();
+                        continue;
+                    }
+                    candidates[count++] = {id, &peer, candidate,
+                        ReferenceSynchronizer::meanSquare(candidate.samples)};
+                }
+
+                std::size_t usable = 0;
+                for (std::size_t i = 0; i < count; ++i) {
+                    auto& candidate = candidates[i];
+                    float competingEnergy = 0.f;
+                    for (std::size_t j = 0; j < count; ++j)
+                        if (i != j) competingEnergy = std::max(competingEnergy, candidates[j].energy);
+
+                    ReferenceTimeline::Frame next{};
+                    const auto* lookahead = candidate.peer->timeline.nextContiguous(candidate.frame, next)
+                        ? &next : nullptr;
+                    const auto result = candidate.peer->synchronizer.process(estimator, input.samples,
+                        candidate.frame, lookahead, competingEnergy, aligned[usable]);
+                    coordinatesChanged |= result.coordinatesChanged;
+                    if (result.available) {
+                        references[usable] = {candidate.id, &aligned[usable]};
+                        ++usable;
+                    }
+                }
+                // A shifted reference invalidates the old FIR coordinate
+                // system. Reset before using the changed reference, rather
+                // than applying coefficients learned at the old offset.
+                if (coordinatesChanged) filter->reset();
+                TimedFrame output = input;
+                filter->process(input.samples, std::span(references.data(), usable), output.samples);
+                if (!shared_.output.push(output)) ++shared_.dropped;
+            }
+            if (!work) std::this_thread::sleep_for(1ms);
+        }
+    });
 }
 Engine::~Engine(){QMetaObject::invokeMethod(network_,[this]{network_->stop();},Qt::BlockingQueuedConnection);QMetaObject::invokeMethod(audio_,[this]{audio_->stop();},Qt::BlockingQueuedConnection);dsp_.request_stop();dsp_.join();networkThread_.quit();audioThread_.quit();networkThread_.wait();audioThread_.wait();}
 quint64 Engine::configureAudio(QAudioDevice input, QAudioDevice output) {

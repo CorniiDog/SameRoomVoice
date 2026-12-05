@@ -44,3 +44,27 @@ Desktop job completed successfully: Inno compiler-only fixture, MSVC Qt app and 
 ### Native driver compile success — 2026-12-05
 
 Actions run 47570983388 job 145833495530: amd64 MSBuild, WDK 10.0.28000.3231, INF validation, link and package build completed, 0 warnings and 0 errors. SameRoomVoiceAudio.sys was produced. No kernel load, audio endpoint or native installation test was performed. Later source adds default-role journaling, same-package repair/app upgrade, and an Inno lifecycle fixture; their verification is pending.
+
+## 2026-12-05 — Windows build #1
+
+Main commit d016b1ce61407274300afa1631b5639a52cb84ea; [GitHub Actions run 47561208923](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47561208923). MSVC x64 Qt desktop/core compilation, Windows CTest 1/1 (0.35 s), packaging and artifact upload succeeded. Clean-machine startup, physical audio devices, virtual cable and LAN behavior have not been tested. This result applies to the original main revision only.
+
+## 2026-12-05 — standalone delay estimation, tracking and fractional alignment
+
+Portable regression suite passed. Tested source blobs match the uploaded modules and tests. GCC-PHAT covers positive and negative delays, noise, inverted polarity, fractional estimates and invalid/ambiguous inputs. Delay tracking covers dominance gating, consistent-observation lock, bounded update, outlier rejection and expiry. Fractional alignment covers integer and signed fractional shifts, missing neighbors and invalid inputs without partial output. The tracker/aligner tests are in tests/core_tests.cpp (commit 97a35315). No live-pipeline integration is claimed.
+
+Reproduce the generated-speech probe with the original fixture:
+
+```sh
+cmake -S . -B build -DSRV_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+python tools/speech_test.py build/srv_wav out/speech
+build/srv_alignment_probe out/speech/03_local_mixed.wav out/speech/04_peer_reference.wav out/speech/01_local_clean.wav out/speech/02_peer_clean.wav
+```
+
+In the controlled 24-second fixture, the tracker held a lock within two samples of the known 96-sample path for 597 of 835 peer-only frames, with no incorrect locked estimates in that region. The result does not prove correct speaker identity in a real room, and does not measure improved live cancellation. This probe is a diagnostic, not a release gate.
+
+## Combined stack
+
+PR #2 isolated tests and human-readable conventions are preserved. The streaming alignment integration has a new deterministic test covering both signed shifts, contiguous neighbors, missing-frame resets and timeline lookahead. Combined CI validation pending; no physical speech or driver-runtime result claimed.

@@ -97,6 +97,20 @@ Dependency rules:
 - Keep CMake targets explicit. Current targets: srv_core, srv_tests, srv_wav, SameRoomVoice. Split into srv_dsp, srv_audio, srv_network, srv_protocol, srv_crypto, srv_platform_windows and srv_gui when useful, not merely for naming.
 - Use C++20, RAII, explicit ownership, const correctness, std::span, scoped enums, fixed-width wire types and composition over inheritance. Avoid global mutable state, unnecessary frameworks, needless dynamic allocation, gratuitous abstractions and unrelated refactors. Keep public APIs small and document non-obvious invariants.
 
+### Human-readable engineering conventions
+
+A human engineer must be able to navigate, understand, debug and modify the project without an AI agent. Optimize for maintainability, not minimum line count.
+
+- Use subsystem folders, descriptive filenames, and clear names for functions, variables and types. Prefer established DSP/network terminology; explain project-specific abbreviations and units.
+- One principal responsibility per class/module. Keep public contracts in headers and substantial implementations in matching .cpp files. Small templates, inline helpers and genuinely compact algorithms may stay header-only. Split large files at meaningful responsibility boundaries, not at arbitrary line counts.
+- Use consistent four-space indentation, one statement per line, braces for control flow, readable parameter and initializer lists, and sensible whitespace. Prefer approximately 100–120 columns where practical; do not compress code onto a single line. Apply formatting to touched code and migrate existing compact prototype code in focused, behavior-preserving changes.
+- Organize declarations by purpose; distinguish public API, private state, and internal helpers. Include the headers directly required by each file. Avoid transitive include reliance and circular dependencies.
+- Keep timing units explicit in identifiers (timeUs, delaySamples, rateHz), document coordinate/sign conventions, and name nontrivial thresholds as constants or configuration values. Explain why a constraint exists, not just what a line of code does.
+- Use readable test names grouped by subsystem. As the regression suite grows, move the monolithic core_tests.cpp cases to focused test translation units and keep a small runner. Keep build commands, test fixtures and output interpretation discoverable.
+- Keep the directory map in README and AGENTS.md current. Do not add empty architecture scaffolding or duplicate wrappers. Prefer incremental, reviewable refactors with tests over a big-bang rewrite.
+- Introduce a repository-owned formatting configuration and apply it incrementally. Keep formatting-only changes separate from behavioral changes where practical so reviewers can inspect the functional diff.
+- Review every new file for human readability, module boundaries, clear error handling, and documented invariants before requesting a merge.
+
 ## 4. Threading and real-time rules
 
 The current model is one process with a Qt UI thread, Qt audio worker, Qt network worker and native C++ DSP worker. Dedicated capture/output or maintenance threads may be added only when justified by profiling.
@@ -154,10 +168,10 @@ Read docs/PROTOCOL.md before touching the wire format. Preserve compatibility wi
 - Qt 6 Widgets, QSystemTrayIcon, dialogs, QSettings and QSS. Keep visual styling in resources; no UI framework rewrite without approval.
 - Primary panel: masked room code, Connect/Disconnect, concise connected/peer count state, nonblocking warnings, audio setup, startup setting. Close to tray; explicit Exit ends sharing. Keep advanced settings and diagnostics out of the main panel.
 - Connected means local multicast membership established, not that a peer is online. Never block connection on zero peers. Show local audio errors separately.
-- Audio auto-configuration must preserve the physical source before changing defaults. Manual Select must assign all three Windows recording roles. For the temporary cable, require a matching playback/recording pair; never route to speakers or recursively capture a virtual output.
+- Audio auto-configuration must preserve the physical source before changing defaults. Manual Select must assign all three Windows recording roles. Require a verified native SRV playback/recording pair; never route to speakers or recursively capture a virtual output.
 - Verify endpoint changes. PolicyConfig is currently an unofficial Windows interface; maintain a supported manual Sound settings fallback. Discord/OBS may override Windows defaults.
 - On exit, uninstall, failure, or user-initiated device changes, avoid leaving the user's microphone unusable. Restore previous defaults only when appropriate; do not overwrite subsequent manual choices.
-- Build a native, properly signed WDK virtual audio endpoint as a future milestone. Do not distribute third-party cable binaries without license permission or disable signature enforcement.
+- Deliver the native, properly signed WDK virtual audio endpoint as P0. Do not distribute third-party cable binaries without license permission or disable signature enforcement.
 
 ### Installation and removal contract (owner requirement)
 
@@ -243,11 +257,14 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 
 ### P1 — synchronization, DSP and reliability
 - [ ] Separate audio capture/output, networking, crypto, DSP pipeline and GUI into focused modules where appropriate; maintain portable tests.
+  - [ ] Normalize compressed prototype source formatting; split workers and tests without changing behavior.
 - [ ] Add hardware sample counters and stable capture timestamps; separate monotonic scheduling from UTC epochs.
 - [ ] Implement bounded per-peer sequence-aware jitter buffers, loss/reorder handling and stale-reference rejection.
   - [x] Fixed-capacity per-session reference timeline with sequence/timestamp duplicate rejection, reordering, deadline closure and single-use consumption; portable regression passed (2026-12-05). Windows/LAN integration and adaptive jitter remain unverified.
 - [ ] Implement GCC-PHAT or equivalent delay estimation, confidence gating and fractional-sample alignment.
-  - [x] Standalone GCC-PHAT estimator with signed/subsample delay estimates and confidence rejection; deterministic portable tests passed (2026-12-05, source/test commit d77463e). Live speaker-dominance gating, tracking and fractional-delay correction remain pending.
+  - [x] GCC-PHAT estimator with confidence rejection; deterministic tests passed (2026-12-05).
+  - [x] Portable delay tracker and signed cubic fractional interpolation; isolated regression tests passed (PR #2).
+  - [ ] Validate streaming synchronization in combined Windows CI and two-PC tests. Streaming adapter now uses verified neighboring frames and resets FIR coordinates on shifts/gaps. Independent hardware clock correction remains pending.
 - [ ] Estimate independent microphone sampling-rate offsets; implement asynchronous resampling with drift regression tests.
 - [ ] Add modular ISynchronizer, IVoiceActivityDetector, IReferenceSelector and IPostProcessor contracts as implementations require them.
 - [ ] Implement robust double-talk/local-speaker protection, adaptation freeze/recovery and foreground/background or equivalent safe filter recalibration.
