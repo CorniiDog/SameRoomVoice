@@ -20,6 +20,11 @@ enable_testing()
 add_executable(srv_tests tests/core_tests.cpp)
 target_link_libraries(srv_tests PRIVATE srv_core)
 add_test(NAME srv_core_tests COMMAND srv_tests)
+
+# Portable tests for the native virtual microphone transport (no WDK needed).
+add_executable(srv_pcm_ring_tests tests/driver/pcm_ring_tests.cpp)
+target_include_directories(srv_pcm_ring_tests PRIVATE drivers/windows/virtual_microphone/transport)
+add_test(NAME srv_pcm_ring_tests COMMAND srv_pcm_ring_tests)
 if(SRV_DESKTOP)
   find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets Network Multimedia)
   set(CMAKE_AUTOMOC ON)

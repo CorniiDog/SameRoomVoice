@@ -4,6 +4,8 @@ These instructions apply to the entire repository. Read this file, the README, a
 
 ## 1. Product mission and non-negotiable requirements
 
+**Owner decision (2026-12-05): no VB-CABLE or third-party virtual audio cable dependency in the intended product. A native SameRoomVoice Windows virtual microphone is a required P0 milestone, not optional future work.** Existing VB-CABLE builds are historical prototypes only. Prioritize the native endpoint ahead of further advanced DSP work. Read `drivers/windows/virtual_microphone/README.md` for the implementation plan and audio-quality acceptance gates.
+
 SameRoomVoice (SRV) is a Windows-first cooperative microphone isolation utility. People in the same physical room should be able to use separate PCs and voice applications without transmitting duplicate voices. Each node captures its own microphone, shares raw reference audio over an authenticated encrypted LAN multicast room, suppresses unwanted nearby speakers, and exposes cleaned audio through a virtual microphone.
 
 - No account, cloud service, mandatory internet access, central server, host, leader election, approval flow, or authoritative membership list.
@@ -23,7 +25,7 @@ At the initial v0.1 import:
 - Portable C++ DSP/crypto/queue tests passed on Linux. Synthetic two-speaker eSpeak test measured 11.34 dB peer-only and 10.51 dB overlap error reduction, with -0.001 dB local-only level change. These are historical controlled results, not physical-room performance or proof of the current revision.
 - Qt tray, networking, audio setup, DPAPI and sign-in startup are implemented but require Windows runtime validation.
 - Windows CI build #1 succeeded on main commit d016b1c ([run 47561208923](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47561208923)): MSVC/Qt compilation, CTest 1/1, packaging and artifact upload passed. This does not validate later revisions or runtime behavior.
-- VB-CABLE or another trusted matching virtual cable is a temporary external dependency. There is no custom signed SRV microphone driver yet.
+- Historical builds use an external cable; this is no longer an acceptable product dependency. Native PCM transport is implemented and tested; the WDK endpoint and signing are pending.
 - NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction or robust simultaneous-speaker separation is implemented. The development branch includes a standalone GCC-PHAT estimator; it is not yet connected to the live pipeline.
 - OpenSSL is the actual crypto dependency; the current protocol uses scrypt, HMAC-SHA256 epoch derivation and ChaCha20-Poly1305, not the earlier proposed Argon2id/HKDF/libsodium stack. Do not change the protocol or dependencies incidentally.
 - Qt and timeline containers currently allocate in audio paths. The application is not yet hard real-time. Existing resource guards include 8 filter references, 64 buffered streams, and 1024 recent sessions; these are not product-level membership limits.
@@ -85,7 +87,7 @@ benchmarks/{dsp,network,latency}/
 packaging/windows/
 ```
 
-The layout above is a target, not an instruction to create empty directories or placeholder classes. Preserve working behavior and build targets during incremental moves; update includes, CMake and docs together.
+Native driver source belongs under `drivers/windows/virtual_microphone/`; portable driver tests belong under `tests/driver/`. The layout above is a target, not an instruction to create empty directories or placeholder classes. Preserve working behavior and build targets during incremental moves; update includes, CMake and docs together.
 
 Dependency rules:
 - DSP and protocol/crypto core must compile and test without Qt, Windows, GUI, a microphone or a network.
@@ -196,6 +198,10 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [x] Initial Windows x64 CI and artifact packaging configuration (first main build passed).
 
 ### P0 — build and functional Windows prototype
+- [ ] Deliver our own signed native Windows recording endpoint and internal audio transport; no VB-CABLE dependency. See driver-specific checklist.
+  - [x] Portable PCM32 transport with deterministic bit-exact, overflow, underrun and reset tests; 20,000 randomized operations passed.
+  - [ ] WDK/PortCls WaveRT miniports, INF, endpoint identity, signing, native app routing and physical Windows verification.
+  - [ ] Validate transparent 48 kHz PCM path with no driver effects, avoid local PCM16 conversion, and measure raw quality and end-to-end latency.
 - [x] Compile initial Qt desktop and core with MSVC x64 (run 47561208923, main d016b1c); repeat for later revisions.
 - [ ] Verify CTest on Windows and downloadable ZIP with required Qt/OpenSSL runtime DLLs and plugins.
   - [x] Initial main Windows CTest 1/1 and artifact packaging/upload succeeded (artifact 15951036886); clean-machine dependency verification remains pending.
@@ -235,7 +241,7 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Evaluate per-sender session subkeys and durable UUIDs, stronger peer authentication if required, and documented compatibility/version migration.
 - [ ] Improve clock/authentication diagnostics without falsely claiming to distinguish wrong secret from clock mismatch; never block zero-peer connection.
 - [ ] Audit credential storage, microphone sharing boundaries, permission prompts, local-only behavior and accidental recording/logging.
-- [ ] Implement native Windows virtual microphone driver using a supported WDK approach (research SysVAD); design stable driver/user-mode transport.
+- [ ] Complete production driver hardening and supported Windows compatibility tests (native driver delivery is now P0).
 - [ ] Build and properly sign the driver; test installer/uninstaller, Windows security compatibility, endpoint lifecycle and recovery without bypassing signing.
 - [ ] Replace temporary cable-specific UI with single physical-microphone dropdown and automatic SRV endpoint selection.
 - [ ] Verify clean Windows installation, upgrade, rollback/uninstall and restoration of prior system input; remove VB-CABLE dependency.
