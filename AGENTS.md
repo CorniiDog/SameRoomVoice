@@ -24,7 +24,7 @@ At the initial v0.1 import:
 - Qt tray, networking, audio setup, DPAPI and sign-in startup are implemented but require Windows runtime validation.
 - Windows CI build #1 succeeded on main commit d016b1c ([run 47561208923](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47561208923)): MSVC/Qt compilation, CTest 1/1, packaging and artifact upload passed. This does not validate later revisions or runtime behavior.
 - VB-CABLE or another trusted matching virtual cable is a temporary external dependency. There is no custom signed SRV microphone driver yet.
-- NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction or robust simultaneous-speaker separation is implemented. The development branch includes a standalone GCC-PHAT estimator; it is not yet connected to the live pipeline.
+- NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction or robust simultaneous-speaker separation is implemented. Standalone GCC-PHAT, delay tracking and fractional interpolation modules are implemented but are not yet connected to the live pipeline.
 - OpenSSL is the actual crypto dependency; the current protocol uses scrypt, HMAC-SHA256 epoch derivation and ChaCha20-Poly1305, not the earlier proposed Argon2id/HKDF/libsodium stack. Do not change the protocol or dependencies incidentally.
 - Qt and timeline containers currently allocate in audio paths. The application is not yet hard real-time. Existing resource guards include 8 filter references, 64 buffered streams, and 1024 recent sessions; these are not product-level membership limits.
 
@@ -45,6 +45,12 @@ src/
   dsp/                          Portable audio algorithms and SPSC queue
     VoiceFilter.hpp / VoiceFilter.cpp
     SpscQueue.hpp
+    algorithms/synchronization/
+      gcc_phat/GccPhat.hpp        Delay measurement
+      DelayTracker.hpp           Confidence, lock and tracking state
+      FractionalAligner.hpp      Sample-domain interpolation
+  network/
+    ReferenceTimeline.hpp        Bounded per-session audio buffering
   protocol/                     Room credential, encryption, packet and replay logic
     RoomCipher.hpp / RoomCipher.cpp
   platform/                     Windows endpoint, DPAPI and startup integration
@@ -92,8 +98,22 @@ Dependency rules:
 - Qt Widgets and QSS own the UI. Do not embed application logic into styles or make DSP depend on QObject.
 - OS-specific APIs belong in platform adapters. The core interacts through narrow interfaces and ordinary value types.
 - Network transport must not call GUI or specific cancellation implementations. The GUI sends commands to the controller and receives status snapshots; it must not mutate live DSP state.
-- Keep CMake targets explicit. Current targets: srv_core, srv_tests, srv_wav, SameRoomVoice. Split into srv_dsp, srv_audio, srv_network, srv_protocol, srv_crypto, srv_platform_windows and srv_gui when useful, not merely for naming.
+- Keep CMake targets explicit. Current targets: srv_core, srv_tests, srv_wav, srv_alignment_probe, SameRoomVoice. Split into srv_dsp, srv_audio, srv_network, srv_protocol, srv_crypto, srv_platform_windows and srv_gui when useful, not merely for naming.
 - Use C++20, RAII, explicit ownership, const correctness, std::span, scoped enums, fixed-width wire types and composition over inheritance. Avoid global mutable state, unnecessary frameworks, needless dynamic allocation, gratuitous abstractions and unrelated refactors. Keep public APIs small and document non-obvious invariants.
+
+### Human-readable engineering conventions
+
+A human engineer must be able to navigate, understand, debug and modify the project without an AI agent. Optimize for maintainability, not minimum line count.
+
+- Use subsystem folders, descriptive filenames, and clear names for functions, variables and types. Prefer established DSP/network terminology; explain project-specific abbreviations and units.
+- One principal responsibility per class/module. Keep public contracts in headers and substantial implementations in matching .cpp files. Small templates, inline helpers and genuinely compact algorithms may stay header-only. Split large files at meaningful responsibility boundaries, not at arbitrary line counts.
+- Use consistent four-space indentation, one statement per line, braces for control flow, readable parameter and initializer lists, and sensible whitespace. Prefer approximately 100–120 columns where practical; do not compress code onto a single line. Apply formatting to touched code and migrate existing compact prototype code in focused, behavior-preserving changes.
+- Organize declarations by purpose; distinguish public API, private state, and internal helpers. Include the headers directly required by each file. Avoid transitive include reliance and circular dependencies.
+- Keep timing units explicit in identifiers (timeUs, delaySamples, rateHz), document coordinate/sign conventions, and name nontrivial thresholds as constants or configuration values. Explain why a constraint exists, not just what a line of code does.
+- Use readable test names grouped by subsystem. As the regression suite grows, move the monolithic core_tests.cpp cases to focused test translation units and keep a small runner. Keep build commands, test fixtures and output interpretation discoverable.
+- Keep the directory map in README and AGENTS.md current. Do not add empty architecture scaffolding or duplicate wrappers. Prefer incremental, reviewable refactors with tests over a big-bang rewrite.
+- Introduce a repository-owned formatting configuration and apply it incrementally. Keep formatting-only changes separate from behavioral changes where practical so reviewers can inspect the functional diff.
+- Review every new file for human readability, module boundaries, clear error handling, and documented invariants before requesting a merge.
 
 ## 4. Threading and real-time rules
 
@@ -210,11 +230,13 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 
 ### P1 — synchronization, DSP and reliability
 - [ ] Separate audio capture/output, networking, crypto, DSP pipeline and GUI into focused modules where appropriate; maintain portable tests.
+  - [ ] Normalize compressed prototype source formatting; split Engine/Tray workers and the growing core regression suite into focused files without changing behavior.
 - [ ] Add hardware sample counters and stable capture timestamps; separate monotonic scheduling from UTC epochs.
 - [ ] Implement bounded per-peer sequence-aware jitter buffers, loss/reorder handling and stale-reference rejection.
   - [x] Fixed-capacity per-session reference timeline with sequence/timestamp duplicate rejection, reordering, deadline closure and single-use consumption; portable regression passed (2026-12-05). Windows/LAN integration and adaptive jitter remain unverified.
 - [ ] Implement GCC-PHAT or equivalent delay estimation, confidence gating and fractional-sample alignment.
-  - [x] Standalone GCC-PHAT estimator with signed/subsample delay estimates and confidence rejection; deterministic portable tests passed (2026-12-05, source/test commit d77463e). Live speaker-dominance gating, tracking and fractional-delay correction remain pending.
+  - [x] Standalone GCC-PHAT estimator with signed/subsample delay estimates and confidence rejection; deterministic portable tests passed (2026-12-05, source/test commit d77463e). Live synchronization remains pending.
+  - [x] Portable delay tracking with dominance gating, consistent-observation lock, bounded slew and expiry; signed cubic fractional interpolation with explicit neighbor validity. Deterministic portable tests passed (2026-12-05). Streaming integration and sample-rate correction remain pending.
 - [ ] Estimate independent microphone sampling-rate offsets; implement asynchronous resampling with drift regression tests.
 - [ ] Add modular ISynchronizer, IVoiceActivityDetector, IReferenceSelector and IPostProcessor contracts as implementations require them.
 - [ ] Implement robust double-talk/local-speaker protection, adaptation freeze/recovery and foreground/background or equivalent safe filter recalibration.
