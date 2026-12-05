@@ -5,9 +5,9 @@ SameRoomVoice is a Windows-first, hostless C++20/Qt6 cooperative microphone isol
 ## Status and limitations
 
 - Verified in Linux: portable C++ core compiled with GCC 14.2 / OpenSSL 3.5.7; automated tests passed. The offline WAV test uses eSpeak-generated two-person speech with simulated acoustic paths (see `docs/TEST_RESULTS.md`).
-- Windows GUI, audio I/O, multicast on real PCs, default-device switching, Windows packaging and end-to-end latency have not been compiled/run here. The Windows build workflow is provided but has not been executed. No Windows EXE or driver binary is included.
+- The initial Windows MSVC/Qt build and packaging passed in [GitHub Actions run 47561208923](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47561208923). Physical Windows audio I/O, multicast, default-device switching and end-to-end latency remain unverified. Download binaries from successful workflow artifacts; no driver is included.
 - A separately installed **virtual audio cable** is required for the prototype. A custom SameRoomVoice signed WDK driver is not included. A conventional VB-CABLE installation is one possible option; obtain it directly from https://vb-audio.com/Cable/ and follow its license/installation instructions. This repository does not redistribute it. Never choose physical speakers as the output.
-- The initial filter is conservative NLMS with bounded peer-dominant calibration, not a complete solution for arbitrary moving speakers and simultaneous speech. Live synchronization is only approximate wall-clock block matching with fixed 40 ms lookahead. GCC-PHAT, asynchronous resampling, robust clock offset estimation, packet-loss concealment, PBFDAF, multichannel Wiener filtering and neural speaker profiles are **not implemented**. Latency is not verified, and the original 30 ms target is not met by the current lookahead alone.
+- The initial filter is conservative NLMS with bounded peer-dominant calibration, not a complete solution for arbitrary moving speakers and simultaneous speech. Live synchronization is only approximate wall-clock block matching with fixed 40 ms lookahead. Standalone GCC-PHAT, delay tracking and fractional interpolation exist but are not wired into the live DSP path. Asynchronous resampling, robust clock offset estimation, PBFDAF, multichannel Wiener filtering and neural speaker profiles remain pending. Latency is not verified, and the original 30 ms target is not met by the current lookahead alone.
 - The desktop currently supports 48 kHz signed 16-bit PCM mono or stereo endpoints; other formats are not automatically resampled. It uses a maximum of 8 simultaneous reference filters (configurable in source), 64 buffered streams and 1024 recent session records as bounded resource guards, not a room participant limit. Selection is first available in session ordering, not optimal relevance selection.
 - Prototype audio/Qt and DSP scheduling are not hard real-time: bounded SPSC queues isolate the workers but Qt and timeline containers allocate; no MMCSS or CPU/deadline guarantees. Real rooms, network devices, clock drift and microphone AGC can substantially degrade filtering.
 - Qt default endpoint changes use an unofficial Windows PolicyConfig COM interface; the program verifies all three roles, with a manual OS Sound settings fallback. This is not a supported Windows API and has not been exercised here. Application-specific Discord settings may override the default. On exit the external cable remains installed and may remain the default microphone; restore your original Windows input manually when finished. Disconnect stops sharing, while leaving the local audio path active.
@@ -24,7 +24,7 @@ $env:VCPKG_ROOT = 'C:\dev\vcpkg'
 .\tools\build-windows.ps1 -QtDir 'C:\Qt\6.8.3\msvc2022_64'
 ```
 
-The script builds Release, runs CTest, copies runtime DLLs and calls `windeployqt`, then creates `SameRoomVoice-windows-x64.zip`. This script has not been run in a Windows environment. You can also upload the source to a private GitHub repository and run the included **Windows x64 build** Actions workflow. Download the artifact if the workflow succeeds. The CI workflow uses third-party Qt installation tooling and GitHub-hosted Windows runners; review it before use. It does not build or sign a driver. Qt and OpenSSL redistribution obligations apply if you distribute binaries.
+The script builds Release, runs CTest, copies runtime DLLs and calls `windeployqt`, then creates `SameRoomVoice-windows-x64.zip`. The script has succeeded on a GitHub-hosted Windows runner. The repository's **Windows x64 build** workflow validates source changes and packages successful builds. Download the artifact if the workflow succeeds. The CI workflow uses third-party Qt installation tooling and GitHub-hosted Windows runners; review it before use. It does not build or sign a driver. Qt and OpenSSL redistribution obligations apply if you distribute binaries.
 
 ## Run the prototype (after building)
 
@@ -52,14 +52,15 @@ On Windows use `build/Release/srv_wav.exe` instead of the Unix executable path. 
 
 ```
 src/app/          Qt tray, setup, audio/network worker and DSP orchestration
-src/dsp/          Replaceable filter interface, NLMS/pass-through, SPSC queue
+src/dsp/          Replaceable filters and synchronization algorithms
+src/network/      Sequence-aware bounded reference timeline
 src/protocol/     Room code, packet encryption, key derivation, replay window
 src/platform/     Windows default endpoint, DPAPI, startup integration
 resources/        QSS styles
-tools/            WAV CLI, synthetic speech test, Windows packaging script
+tools/            WAV CLI, synthetic speech and alignment probes, packaging
 tests/            Portable core tests
 docs/             Technical design, protocol and actual test results
-.github/workflows/ Windows build workflow (unrun)
+.github/workflows/ Windows build and PR validation workflow
 ```
 
 No separate processes are required by SameRoomVoice itself; the virtual cable is an independently installed OS audio driver. See `docs/ARCHITECTURE.md` and `docs/PROTOCOL.md` for the implementation contracts and roadmap.
