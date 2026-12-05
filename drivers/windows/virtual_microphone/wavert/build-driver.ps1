@@ -10,7 +10,22 @@ try {
         nuget install $package -Version 10.0.28000.3231 -OutputDirectory packages -NonInteractive
         if ($LASTEXITCODE -ne 0) { throw "WDK restore failed: $package" }
     }
-    msbuild audio/simpleaudiosample/SimpleAudioSample.sln /m /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off /p:DriverSign=false /p:RunCodeAnalysis=false
+    # NuGet restore does not necessarily add WDK executables to MSBuild's PATH.
+    $wdk = Join-Path $UpstreamRoot 'packages/Microsoft.Windows.WDK.x64.10.0.28000.3231'
+    $stamp = Get-ChildItem -LiteralPath $wdk -Recurse -File -Filter stampinf.exe |
+        Sort-Object @{Expression={if ($_.DirectoryName -match '[\\/]x64([\\/]|$)') {0} else {1}}} |
+        Select-Object -First 1
+    if (!$stamp) {
+        $kits = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits/10'
+        if (Test-Path $kits) {
+            $stamp = Get-ChildItem -LiteralPath $kits -Recurse -File -Filter stampinf.exe |
+                Where-Object {$_.FullName -match '10\.0\.28000\.0'} | Select-Object -First 1
+        }
+    }
+    if (!$stamp) { throw 'Pinned WDK StampInf executable not found; inspect restored WDK tool layout.' }
+    Write-Host "Using StampInf: $($stamp.FullName)"
+    $env:Path = "$($stamp.DirectoryName);$env:Path"
+    msbuild "/p:StampInfToolPath=$($stamp.DirectoryName)" audio/simpleaudiosample/SimpleAudioSample.sln /m /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off /p:DriverSign=false /p:RunCodeAnalysis=false
     if ($LASTEXITCODE -ne 0) { throw 'Experimental WaveRT driver compilation failed' }
     $driver = Get-ChildItem audio/simpleaudiosample -Recurse -Filter SameRoomVoiceAudio.sys
     if (!$driver) { throw 'Expected native driver binary not found' }

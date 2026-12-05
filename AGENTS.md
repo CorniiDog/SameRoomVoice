@@ -215,6 +215,7 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 
 ### P0 — build and functional Windows prototype
 - [ ] Deliver our own signed native Windows recording endpoint and internal audio transport; no VB-CABLE dependency. See driver-specific checklist.
+  - [x] Portable normalized-float to PCM32 conversion: extrema, half scale, near full scale, tiny values, NaN and infinity passed local GCC C++20 tests (2026-12-05).
   - [x] Portable PCM32 transport with deterministic bit-exact, overflow, underrun and reset tests; 20,000 randomized operations passed.
   - [ ] WDK/PortCls WaveRT miniports, INF, endpoint identity, signing, native app routing and physical Windows verification.
     - [ ] Build experimental pinned Microsoft SimpleAudioSample overlay with bounded render-to-capture PCM32 transport; verify WDK compilation, stream lifecycle, protected-content handling and DMA freshness. Do not install or release until validated.
@@ -227,7 +228,7 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Verify CTest on Windows and downloadable ZIP with required Qt/OpenSSL runtime DLLs and plugins.
   - [x] Initial main Windows CTest 1/1 and artifact packaging/upload succeeded (artifact 15951036886); clean-machine dependency verification remains pending.
 - [ ] Run ZIP on a clean Windows PC; validate startup, close-to-tray, explicit exit and no SDK dependency.
-- [ ] Verify physical mic -> SRV -> virtual cable -> Discord/OBS on Windows; test all default input roles, auto/manual setup, recursive-capture guards and supported endpoint formats.
+- [ ] Verify physical mic -> SRV -> native SRV capture endpoint -> Discord/OBS on Windows; test all default input roles, auto/manual setup, recursive-capture guards and supported endpoint formats.
 - [ ] Verify two independent PCs on a real LAN: same code, encrypted discovery/audio, no ACKs, zero-peer Connect, dynamic join/leave and abrupt shutdown with no host dependency.
 - [ ] Verify Disconnect stops reference sharing while local audio remains available; validate mute disclosure and wrong-room isolation.
 - [ ] Test network loss/reconnect, sleep/resume, unplug/replug, default-device changes, sign-in auto-connect and credential persistence.

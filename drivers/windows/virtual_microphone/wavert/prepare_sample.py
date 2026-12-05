@@ -205,6 +205,16 @@ VOID CMiniportWaveRTStream::ReadBytes(_In_ ULONG bytes)
 
     inf = main / "SimpleAudioSample.inx"
     source = read(inf)
+    # Keep the internal render transport from becoming the user's default speakers.
+    section = "[SIMPLEAUDIOSAMPLE.I.TopologySpeaker.AddReg]"
+    start = source.index(section)
+    end = source.index("\n[", start + len(section))
+    block = source[start:end]
+    association = r"HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%"
+    block = replace_once(block, association, association + "\n" +
+        r"HKR,EP\0,%PKEY_AudioDevice_NeverSetAsDefaultEndpoint%,0x00010001,0x00000107")
+    source = source[:start] + block + source[end:]
+    source = replace_once(source, "[Strings]", '[Strings]\nPKEY_AudioDevice_NeverSetAsDefaultEndpoint="{F3E80BEF-1723-4FF2-BCC4-7F83DC5E46D4},3"')
     source = source.replace("ROOT\\SimpleAudioSample", "ROOT\\SAMEROOMVOICE")
     source = re.sub(r"simpleaudiosample\.sys", "SameRoomVoiceAudio.sys", source, flags=re.I)
     source = source.replace("SimpleAudioSample.cat", "SameRoomVoiceAudio.cat")

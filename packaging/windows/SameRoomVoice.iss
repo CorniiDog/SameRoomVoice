@@ -57,6 +57,13 @@ var
   DriverNeedsRestart: Boolean;
   RemoveNeedsRestart: Boolean;
 
+#ifdef CompileOnly
+function InitializeSetup: Boolean;
+begin
+  Result := False;
+end;
+#endif
+
 function DriverCommand(const Action, Directory, Journal: String; var ResultCode: Integer): Boolean;
 begin
   Result := Exec(Directory + '\srv_driver_setup.exe',
