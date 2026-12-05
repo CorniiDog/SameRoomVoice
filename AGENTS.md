@@ -22,7 +22,7 @@ SameRoomVoice (SRV) is a Windows-first cooperative microphone isolation utility.
 At the initial v0.1 import:
 - Portable C++ DSP/crypto/queue tests passed on Linux. Synthetic two-speaker eSpeak test measured 11.34 dB peer-only and 10.51 dB overlap error reduction, with -0.001 dB local-only level change. These are historical controlled results, not physical-room performance or proof of the current revision.
 - Qt tray, networking, audio setup, DPAPI and sign-in startup are implemented but require Windows runtime validation.
-- Windows CI is configured; the first build was in progress when this file was authored. Inspect actual Actions results rather than assuming success.
+- Windows CI build #1 succeeded on main commit d016b1c ([run 47561208923](https://github.com/CorniiDog/SameRoomVoice/actions/runs/47561208923)): MSVC/Qt compilation, CTest 1/1, packaging and artifact upload passed. This does not validate later revisions or runtime behavior.
 - VB-CABLE or another trusted matching virtual cable is a temporary external dependency. There is no custom signed SRV microphone driver yet.
 - NLMS uses bounded peer-dominant calibration. Approximate wall-clock alignment and a 40 ms lookahead are temporary; no true hardware clock correction, GCC-PHAT, or robust simultaneous-speaker separation is implemented.
 - OpenSSL is the actual crypto dependency; the current protocol uses scrypt, HMAC-SHA256 epoch derivation and ChaCha20-Poly1305, not the earlier proposed Argon2id/HKDF/libsodium stack. Do not change the protocol or dependencies incidentally.
@@ -193,11 +193,12 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [x] Initial hostless UDP multicast, encrypted heartbeat and peer expiry implementation (live verification pending).
 - [x] Initial tray, Connect/Disconnect, nonblocking no-peer warning and audio setup implementation (Windows verification pending).
 - [x] Initial Windows DPAPI and sign-in auto-connect implementation (runtime verification pending).
-- [x] Initial Windows x64 CI and artifact packaging configuration (build outcome pending).
+- [x] Initial Windows x64 CI and artifact packaging configuration (first main build passed).
 
 ### P0 — build and functional Windows prototype
-- [ ] Resolve first Windows CI errors; compile Qt desktop and core with MSVC x64.
+- [x] Compile initial Qt desktop and core with MSVC x64 (run 47561208923, main d016b1c); repeat for later revisions.
 - [ ] Verify CTest on Windows and downloadable ZIP with required Qt/OpenSSL runtime DLLs and plugins.
+  - [x] Initial main Windows CTest 1/1 and artifact packaging/upload succeeded (artifact 15951036886); clean-machine dependency verification remains pending.
 - [ ] Run ZIP on a clean Windows PC; validate startup, close-to-tray, explicit exit and no SDK dependency.
 - [ ] Verify physical mic -> SRV -> virtual cable -> Discord/OBS on Windows; test all default input roles, auto/manual setup, recursive-capture guards and supported endpoint formats.
 - [ ] Verify two independent PCs on a real LAN: same code, encrypted discovery/audio, no ACKs, zero-peer Connect, dynamic join/leave and abrupt shutdown with no host dependency.
@@ -213,6 +214,7 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Implement bounded per-peer sequence-aware jitter buffers, loss/reorder handling and stale-reference rejection.
   - [x] Fixed-capacity per-session reference timeline with sequence/timestamp duplicate rejection, reordering, deadline closure and single-use consumption; portable regression passed (2026-12-05). Windows/LAN integration and adaptive jitter remain unverified.
 - [ ] Implement GCC-PHAT or equivalent delay estimation, confidence gating and fractional-sample alignment.
+  - [x] Standalone GCC-PHAT estimator with signed/subsample delay estimates and confidence rejection; deterministic portable tests passed (2026-12-05, source/test commit d77463e). Live speaker-dominance gating, tracking and fractional-delay correction remain pending.
 - [ ] Estimate independent microphone sampling-rate offsets; implement asynchronous resampling with drift regression tests.
 - [ ] Add modular ISynchronizer, IVoiceActivityDetector, IReferenceSelector and IPostProcessor contracts as implementations require them.
 - [ ] Implement robust double-talk/local-speaker protection, adaptation freeze/recovery and foreground/background or equivalent safe filter recalibration.
