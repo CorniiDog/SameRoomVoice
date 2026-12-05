@@ -26,7 +26,11 @@ $env:VCPKG_ROOT = 'C:\dev\vcpkg'
 
 The script builds Release, runs CTest, copies runtime DLLs and calls `windeployqt`, then creates `SameRoomVoice-windows-x64.zip`. This script has not been run in a Windows environment. You can also upload the source to a private GitHub repository and run the included **Windows x64 build** Actions workflow. Download the artifact if the workflow succeeds. The CI workflow uses third-party Qt installation tooling and GitHub-hosted Windows runners; review it before use. It does not build or sign a driver. Qt and OpenSSL redistribution obligations apply if you distribute binaries.
 
-## Run the prototype (after building)
+## Native endpoint development branch
+
+The current native-driver branch no longer selects VB-CABLE or any other third-party render endpoint. It requires the owned native device and fails closed if the endpoints cannot be verified. A working signed driver and installer are not yet available. The following cable-dependent instructions describe only historical builds.
+
+## Run the historical prototype (after building)
 
 1. Install a trusted matching virtual cable on each test PC, and configure its playback/recording formats to 48 kHz. Set the physical microphone to 48 kHz if necessary. Start `SameRoomVoice.exe` on each PC. Allow private-LAN UDP traffic on port 45862 if Windows Firewall prompts. Do not expose the port to the internet.
 2. In Audio configuration choose Auto configure (only when one matching cable is detected), or Configure manually. Select the physical microphone and the matching virtual cable playback and recording endpoints. The latter becomes the default input for all three Windows roles when supported; otherwise set it manually in Sound settings. Verify Discord input is the cable recording endpoint (e.g. CABLE Output), not its playback endpoint.

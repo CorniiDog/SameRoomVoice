@@ -1,6 +1,8 @@
 #include "app/Engine.hpp"
 #include "protocol/RoomCipher.hpp"
 #include "network/ReferenceTimeline.hpp"
+#include "platform/windows/NativeEndpoints.hpp"
+#include "audio/PcmConversion.hpp"
 #include <QAudioSource>
 #include <QAudioSink>
 #include <QAudioFormat>
@@ -21,7 +23,25 @@
 namespace srv {
 namespace {using namespace std::chrono_literals;
 std::int64_t nowUs(){return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
-QAudioFormat formatFor(const QAudioDevice& d){QAudioFormat f;f.setSampleRate(sampleRate);f.setChannelCount(1);f.setSampleFormat(QAudioFormat::Int16);if(d.isFormatSupported(f))return f;f.setChannelCount(2);if(d.isFormatSupported(f))return f;return {};}
+QAudioFormat inputFormatFor(const QAudioDevice& device) {
+    QAudioFormat format;
+    format.setSampleRate(sampleRate);
+    for (auto sampleFormat : {QAudioFormat::Float, QAudioFormat::Int32, QAudioFormat::Int16}) {
+        format.setSampleFormat(sampleFormat);
+        for (int channels : {1, 2}) {
+            format.setChannelCount(channels);
+            if (device.isFormatSupported(format)) return format;
+        }
+    }
+    return {};
+}
+QAudioFormat nativeOutputFormatFor(const QAudioDevice& device) {
+    QAudioFormat format;
+    format.setSampleRate(sampleRate);
+    format.setChannelCount(1);
+    format.setSampleFormat(QAudioFormat::Int32);
+    return device.isFormatSupported(format) ? format : QAudioFormat{};
+}
 std::int16_t pcm(float x){return static_cast<std::int16_t>(std::lrint(std::clamp(x,-1.f,.999969f)*32768.f));}
 }
 class AudioWorker final:public QObject {
@@ -29,12 +49,12 @@ class AudioWorker final:public QObject {
 public:
  AudioWorker(Shared& sh,Engine* e):s(sh),owner(e){}
  void stop(){s.audioReady=false;if(timer){timer->stop();delete timer;timer=nullptr;}if(source){source->stop();delete source;source=nullptr;}if(sink){sink->stop();delete sink;sink=nullptr;}in=out=nullptr;pending.clear();writePending.clear();nextTime=0;}
- void start(QAudioDevice input,QAudioDevice output){stop();if(input.isNull()||output.isNull()){emit owner->notice("Select a physical microphone and a virtual cable playback device.");return;}inFmt=formatFor(input);outFmt=formatFor(output);if(!inFmt.isValid()||!outFmt.isValid()){emit owner->notice("Both devices must support 48 kHz PCM16 mono or stereo. Check Windows sound format.");return;}
+ void start(QAudioDevice input,QAudioDevice output){stop();if(input.isNull()||output.isNull()||!isExternalCaptureEndpoint(input.id())||!isNativeRenderEndpoint(output.id())){emit owner->notice("Native endpoint or microphone could not be verified; audio remains stopped.");return;}inFmt=inputFormatFor(input);outFmt=nativeOutputFormatFor(output);if(!inFmt.isValid()||!outFmt.isValid()){emit owner->notice("48 kHz microphone input and native mono PCM32 output are required.");return;}
   source=new QAudioSource(input,inFmt,this);sink=new QAudioSink(output,outFmt,this);source->setBufferSize(4*blockSize*inFmt.bytesPerFrame());sink->setBufferSize(4*blockSize*outFmt.bytesPerFrame());in=source->start();out=sink->start();if(!in||!out){stop();emit owner->notice("Could not open selected audio devices.");return;}s.audioReady=true;
   connect(in,&QIODevice::readyRead,this,[this]{capture();});timer=new QTimer(this);timer->setTimerType(Qt::PreciseTimer);timer->setInterval(3);connect(timer,&QTimer::timeout,this,[this]{capture();play();if(source->state()==QAudio::StoppedState||sink->state()==QAudio::StoppedState){s.audioReady=false;}});timer->start();}
  void capture(){if(!in||!s.audioReady)return;pending+=in->readAll();const int stride=inFmt.bytesPerFrame(),bytes=blockSize*stride;if(pending.size()>bytes*20){pending.remove(0,pending.size()-bytes*4);nextTime=0;++s.dropped;}const auto estimated=nowUs()-static_cast<std::int64_t>(pending.size()/stride)*1000000/sampleRate;if(!nextTime||std::llabs(nextTime-estimated)>100000)nextTime=estimated; // estimate capture clock from delivered buffers; not hardware timestamps
-  while(pending.size()>=bytes){TimedFrame f;f.timeUs=nextTime;nextTime+=10000;auto p=reinterpret_cast<const uchar*>(pending.constData());for(int i=0;i<blockSize;i++){float sum=0;for(int c=0;c<inFmt.channelCount();c++)sum+=qFromLittleEndian<qint16>(p+i*stride+c*2)/32768.f;f.samples[i]=sum/inFmt.channelCount();}pending.remove(0,bytes);if(!s.capture.push(f))++s.dropped;}}
- void play(){if(!out||!s.audioReady)return;TimedFrame f;while(s.output.pop(f)){if(writePending.size()>outFmt.bytesPerFrame()*blockSize*6){writePending.clear();++s.dropped;}QByteArray bytes(blockSize*outFmt.bytesPerFrame(), char(0));auto p=reinterpret_cast<uchar*>(bytes.data());for(int i=0;i<blockSize;i++)for(int c=0;c<outFmt.channelCount();c++)qToLittleEndian<qint16>(pcm(f.samples[i]),p+i*outFmt.bytesPerFrame()+2*c);writePending+=bytes;}if(!writePending.isEmpty()){auto n=out->write(writePending.constData(),std::max<qint64>(0,std::min<qint64>(writePending.size(),sink->bytesFree())));if(n>0)writePending.remove(0,n);}}
+  while(pending.size()>=bytes){TimedFrame f;f.timeUs=nextTime;nextTime+=10000;auto p=reinterpret_cast<const uchar*>(pending.constData());for(int i=0;i<blockSize;i++){float sum=0;for(int c=0;c<inFmt.channelCount();c++){const float value=inFmt.normalizedSampleValue(p+i*stride+c*inFmt.bytesPerSample());if(std::isfinite(value))sum+=value;}f.samples[i]=sum/inFmt.channelCount();}pending.remove(0,bytes);if(!s.capture.push(f))++s.dropped;}}
+ void play(){if(!out||!s.audioReady)return;TimedFrame f;while(s.output.pop(f)){if(writePending.size()>outFmt.bytesPerFrame()*blockSize*6){writePending.clear();++s.dropped;}QByteArray bytes(blockSize*outFmt.bytesPerFrame(), char(0));auto p=reinterpret_cast<uchar*>(bytes.data());for(int i=0;i<blockSize;i++)for(int c=0;c<outFmt.channelCount();c++)qToLittleEndian<qint32>(floatToPcm32(f.samples[i]),p+i*outFmt.bytesPerFrame()+4*c);writePending+=bytes;}if(!writePending.isEmpty()){auto n=out->write(writePending.constData(),std::max<qint64>(0,std::min<qint64>(writePending.size(),sink->bytesFree())));if(n>0)writePending.remove(0,n);}}
 };
 class NetworkWorker final:public QObject {
  Shared& s; Engine* owner; QUdpSocket* socket=nullptr; QTimer* timer=nullptr; std::unique_ptr<RoomCipher> cipher; QHostAddress group; std::uint64_t session=0; std::uint32_t sequence=0; bool requested=false; std::int64_t nextHeartbeat=0,nextRetry=0; static constexpr quint16 port=45862;

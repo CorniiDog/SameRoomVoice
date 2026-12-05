@@ -1,4 +1,5 @@
 #include "platform/WindowsSetup.hpp"
+#include "platform/windows/NativeEndpoints.hpp"
 #include <QCoreApplication>
 #include <QSettings>
 #include <QDir>
@@ -31,7 +32,17 @@ struct __declspec(uuid("f8679f50-850a-41cf-9c72-430f290290c8")) IPolicyConfigSRV
  virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility()=0;
 };
 const CLSID policyClsid={0x870af99c,0x171d,0x4f9e,{0xaf,0x0d,0xe6,0x3d,0xf4,0x0c,0x2b,0xc9}};
-std::wstring findCapture(IMMDeviceEnumerator* en,const QString& name){ComPtr<IMMDeviceCollection> coll;if(FAILED(en->EnumAudioEndpoints(eCapture,DEVICE_STATE_ACTIVE,&coll)))return {};UINT count=0;coll->GetCount(&count);std::wstring result;unsigned matches=0;for(UINT i=0;i<count;i++){ComPtr<IMMDevice> d;ComPtr<IPropertyStore> p;if(FAILED(coll->Item(i,&d))||FAILED(d->OpenPropertyStore(STGM_READ,&p)))continue;PROPVARIANT v;PropVariantInit(&v);if(SUCCEEDED(p->GetValue(PKEY_Device_FriendlyName,&v))&&v.vt==VT_LPWSTR&&QString::fromWCharArray(v.pwszVal)==name){LPWSTR id=nullptr;if(SUCCEEDED(d->GetId(&id))){result=id;CoTaskMemFree(id);++matches;}}PropVariantClear(&v);}return matches==1?result:std::wstring{};}
+std::wstring findCapture(IMMDeviceEnumerator* en, const QByteArray& endpointId) {
+    if (!srv::isOwnedEndpoint(endpointId)) return {};
+    const auto id = QString::fromUtf8(endpointId).toStdWString();
+    ComPtr<IMMDevice> device;
+    ComPtr<IMMEndpoint> endpoint;
+    EDataFlow flow = eAll;
+    if (FAILED(en->GetDevice(id.c_str(), &device)) ||
+        FAILED(device.As(&endpoint)) ||
+        FAILED(endpoint->GetDataFlow(&flow)) || flow != eCapture) return {};
+    return id;
+}
 bool verify(IMMDeviceEnumerator* en,const std::wstring& id){for(ERole role:{eConsole,eMultimedia,eCommunications}){ComPtr<IMMDevice> d;LPWSTR current=nullptr;if(FAILED(en->GetDefaultAudioEndpoint(eCapture,role,&d))||FAILED(d->GetId(&current)))return false;bool same=id==current;CoTaskMemFree(current);if(!same)return false;}return true;}
 }
 #endif
@@ -57,18 +68,18 @@ bool setStartup(bool enabled){
  Q_UNUSED(enabled);return false;
 #endif
 }
-bool isDefaultCapture(const QString& endpointName){
+bool isDefaultCapture(const QByteArray& endpointId){
 #ifdef _WIN32
- ComScope com;ComPtr<IMMDeviceEnumerator> en;if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&en))))return false;auto id=findCapture(en.Get(),endpointName);return !id.empty()&&verify(en.Get(),id);
+ ComScope com;ComPtr<IMMDeviceEnumerator> en;if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&en))))return false;auto id=findCapture(en.Get(),endpointId);return !id.empty()&&verify(en.Get(),id);
 #else
- Q_UNUSED(endpointName);return false;
+ Q_UNUSED(endpointId);return false;
 #endif
 }
-bool configureDefaultCapture(const QString& endpointName,QString& detail){
+bool configureDefaultCapture(const QByteArray& endpointId,QString& detail){
 #ifdef _WIN32
- ComScope com;ComPtr<IMMDeviceEnumerator> en;ComPtr<IPolicyConfigSRV> pc;if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&en)))){detail="Could not enumerate Windows endpoints.";return false;}auto id=findCapture(en.Get(),endpointName);if(id.empty()){detail="Select a unique virtual cable recording endpoint.";return false;}if(FAILED(CoCreateInstance(policyClsid,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&pc)))){detail="Automatic endpoint configuration unavailable; use Windows Sound settings.";return false;}for(ERole role:{eConsole,eMultimedia,eCommunications})if(FAILED(pc->SetDefaultEndpoint(id.c_str(),role))){detail="Could not set every Windows role. Verify in Sound settings.";return false;}if(!verify(en.Get(),id)){detail="Windows did not confirm all default roles.";return false;}detail="Virtual recording endpoint set for all three Windows roles.";return true;
+ ComScope com;ComPtr<IMMDeviceEnumerator> en;ComPtr<IPolicyConfigSRV> pc;if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&en)))){detail="Could not enumerate Windows endpoints.";return false;}auto id=findCapture(en.Get(),endpointId);if(id.empty()){detail="Could not verify the native SameRoomVoice recording endpoint.";return false;}if(FAILED(CoCreateInstance(policyClsid,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&pc)))){detail="Automatic endpoint configuration unavailable; use Windows Sound settings.";return false;}for(ERole role:{eConsole,eMultimedia,eCommunications})if(FAILED(pc->SetDefaultEndpoint(id.c_str(),role))){detail="Could not set every Windows role. Verify in Sound settings.";return false;}if(!verify(en.Get(),id)){detail="Windows did not confirm all default roles.";return false;}detail="Virtual recording endpoint set for all three Windows roles.";return true;
 #else
- Q_UNUSED(endpointName);detail="Default-device configuration is only implemented on Windows.";return false;
+ Q_UNUSED(endpointId);detail="Default-device configuration is only implemented on Windows.";return false;
 #endif
 }
 void openSoundSettings(){
