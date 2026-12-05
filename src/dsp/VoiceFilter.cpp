@@ -13,9 +13,10 @@ public:
 };
 struct State {
  std::uint64_t id=0; bool active=false;
- std::vector<float> w, hist; unsigned pos=0, learnedBlocks=0; float power=0, gain=0, confidence=0;
+ std::vector<float> w, hist; unsigned pos=0, learnedBlocks=0, missingBlocks=0; float power=0, gain=0, confidence=0;
  explicit State(unsigned n):w(n),hist(2*n){}
- void clear() {std::fill(w.begin(),w.end(),0);std::fill(hist.begin(),hist.end(),0);pos=0;learnedBlocks=0;power=gain=confidence=0;active=false;}
+ void clearHistory() noexcept {std::fill(hist.begin(),hist.end(),0);pos=0;power=gain=0;}
+ void clear() noexcept {std::fill(w.begin(),w.end(),0);clearHistory();learnedBlocks=missingBlocks=0;confidence=0;active=false;}
 };
 // Conservative multireference adaptive FIR. References must already be aligned.
 // Only learn during peer-dominant blocks; gate cancellation to protect local speech.
@@ -28,12 +29,29 @@ public:
  unsigned latencySamples()const noexcept override{return 0;}
  void process(const Samples& local,std::span<const Reference> refs,Samples& out) noexcept override {
   out=local;
-  for(auto& s:states) if(s.active && std::none_of(refs.begin(),refs.end(),[&](const Reference& r){return r.id==s.id&&r.samples;}))s.clear();
+  // Retain the learned acoustic path through a short reference outage, but
+  // discard sample history immediately: stale speech must never be subtracted.
+  for(auto& s:states) {
+   if(!s.active)continue;
+   const bool present=std::any_of(refs.begin(),refs.end(),[&](const Reference& r){return r.id==s.id&&r.samples;});
+   if(present){s.missingBlocks=0;continue;}
+   if(s.missingBlocks++==0)s.clearHistory();
+   if(s.missingBlocks>c.referenceHoldBlocks)s.clear();
+  }
   const float localE=energy(local);
   for(const auto& r:refs) {
    if(!r.samples)continue;
    auto it=std::find_if(states.begin(),states.end(),[&](const State& s){return s.active&&s.id==r.id;});
-   if(it==states.end()){it=std::find_if(states.begin(),states.end(),[](const State& s){return !s.active;});if(it==states.end())continue;it->active=true;it->id=r.id;}
+   if(it==states.end()){
+    it=std::find_if(states.begin(),states.end(),[](const State& s){return !s.active;});
+    if(it==states.end()){
+     // A live reference takes precedence over an absent cached reference.
+     it=std::max_element(states.begin(),states.end(),[](const State& a,const State& b){return a.missingBlocks<b.missingBlocks;});
+     if(it==states.end()||it->missingBlocks==0)continue;
+     it->clear();
+    }
+    it->active=true;it->id=r.id;
+   }
    auto& s=*it; const auto& x=*r.samples; const float refE=energy(x);
    bool learn=refE>1e-6f && refE>c.dominance*localE;
    // For multiple references learn only if this is the dominant reference.
@@ -54,7 +72,7 @@ public:
     out[i]-=s.gain*pred;
     sumPred+=pred*pred;sumErr+=err*err;
    }
-   if(learn){ ++s.learnedBlocks; float quality=std::clamp(1.f-sumErr/(localE*blockSize+1e-8f),0.f,1.f); if(sumPred>1e-7f)s.confidence=std::max(s.confidence,quality); }
+   if(learn && s.learnedBlocks<180){ ++s.learnedBlocks; float quality=std::clamp(1.f-sumErr/(localE*blockSize+1e-8f),0.f,1.f); if(sumPred>1e-7f)s.confidence=std::max(s.confidence,quality); }
   }
   for(auto& v:out)v=std::clamp(v,-1.f,1.f);
  }
