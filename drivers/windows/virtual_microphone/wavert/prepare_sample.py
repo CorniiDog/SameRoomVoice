@@ -225,9 +225,10 @@ VOID CMiniportWaveRTStream::ReadBytes(_In_ ULONG bytes)
     project = main / "Main.vcxproj"
     source = read(project).replace("<TargetName>SimpleAudioSample</TargetName>",
                                    "<TargetName>SameRoomVoiceAudio</TargetName>")
-    source, count = re.subn(r"SimpleAudioSample\.inx", "SameRoomVoiceAudio.inx", source, flags=re.I)
-    if count < 1:
-        raise RuntimeError("Driver project INF reference missing")
+    # The pinned project discovers INX files with a wildcard. Renaming the
+    # original file above is enough; do not require a literal filename reference.
+    if 'Include="*.inx"' not in source:
+        raise RuntimeError("Expected wildcard INX item in driver project")
     source = source.replace("<ClCompile>", "<ClCompile>\n      <LanguageStandard>stdcpp17</LanguageStandard>")
     write(project, source)
     resource = main / "SimpleAudioSample.rc"
