@@ -51,7 +51,7 @@ Source: "{#PayloadDir}\driver\SameRoomVoiceAudio.inf"; DestDir: "{app}\driver"; 
 Source: "{#PayloadDir}\driver\SameRoomVoiceAudio.sys"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "{#PayloadDir}\driver\SameRoomVoiceAudio.cat"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "{#PayloadDir}\srv_driver_setup.exe"; DestDir: "{app}\driver"; Flags: ignoreversion
-Source: "{tmp}\srv-driver-state.txt"; DestDir: "{app}\driver"; ExternalSize: 64; Flags: external ignoreversion; Check: not ExistingInstall
+Source: "{tmp}\srv-driver-state.txt"; DestDir: "{app}\driver"; ExternalSize: 64; Flags: external ignoreversion; Check: IsFreshInstall
 
 [Registry]
 Root: HKLM64; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#RunName}"; ValueData: """{app}\SameRoomVoice.exe"" --startup"; Tasks: autostart; Flags: uninsdeletevalue
@@ -67,6 +67,11 @@ var
   DriverNeedsRestart: Boolean;
   RemoveNeedsRestart: Boolean;
   ExistingInstall: Boolean;
+
+function IsFreshInstall: Boolean;
+begin
+  Result := not ExistingInstall;
+end;
 
 #ifdef CompileOnly
 function InitializeSetup: Boolean;
