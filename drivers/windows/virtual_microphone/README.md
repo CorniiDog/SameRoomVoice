@@ -1,6 +1,6 @@
 # Native SameRoomVoice virtual microphone
 
-Status: portable PCM transport tested. Experimental WaveRT integration source is now in wavert/. WDK compilation, signing, kernel validation and installation remain pending.
+Status: portable PCM transport tested. Experimental WaveRT integration source is now in wavert/. WDK compilation and INF validation passed (run 47570983388); signing and kernel/VM validation are separate.
 
 ## Architecture
 
@@ -21,7 +21,7 @@ Preferred first implementation: a paired internal render endpoint and public cap
 ## Driver milestones (required for normal distribution)
 
 - [x] Portable fixed-capacity PCM32 transport, bit-exact ordering, silence on underrun, bounded overrun and reset tests.
-- [ ] Pin WDK sample revision; add reviewed driver project, INF, distinct device hardware ID, service, endpoint names and license notices.
+- [x] Pinned WDK overlay, distinct native ID/service and INF, MS-PL notices, successful WDK compile. Runtime review remains pending.
 - [ ] Implement real render-to-capture transport in WaveRT miniports; replace sample tone path; validate periods, packet positions, stream lifecycle, notification, IRQL and concurrency.
 - [ ] Add explicit format support and shared-mode format negotiation; ensure kernel transport has no floating-point operations.
 - [ ] Implement versioned signed installer and registered uninstaller, including upgrade/repair, rollback, owned driver/device removal, app cleanup and conditional previous-default restoration. See AGENTS.md installation contract.
@@ -53,3 +53,5 @@ Pinned upstream: Microsoft Windows-driver-samples commit bc620750290b6bd463a8168
 **Initial format decision:** the experimental KS miniports use 48 kHz stereo PCM32 on both sides, preserving the sample's existing two-channel topology/geometry. The app still processes mono Float32 and duplicates the result to both render channels. There is no intermediate PCM16 output conversion. 1,920 stereo frames (3,840 scalar samples) are retained at most. Native mono topology is a future improvement; no quality or latency target is claimed.
 
 Remaining risks: DMA packet freshness/underrun accounting, sample position and notification behavior, DRM protection transitions, full stream and device teardown, power management, default render endpoint behavior, pin security and driver verifier testing. The overlay does not claim a production-ready or installable driver. The build job only compiles the experimental driver and does not upload or install the unsigned driver. The signed installer path remains gated on a validated native payload.
+
+Development signing workflow and VM test plan: see `packaging/windows/DEV-TESTING.md`.

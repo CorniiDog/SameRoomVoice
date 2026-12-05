@@ -31,7 +31,11 @@ OutputDir={#OutputPath}
 OutputBaseFilename=SameRoomVoice-Setup-{#AppVersion}-x64
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
+#ifdef LifecycleFixture
+MinVersion=10.0.17763
+#else
 MinVersion=10.0.22000
+#endif
 PrivilegesRequired=admin
 UninstallDisplayIcon={app}\SameRoomVoice.exe
 Compression=lzma2
@@ -41,6 +45,10 @@ CloseApplications=no
 RestartApplications=no
 SetupMutex={#ProductId}.Setup
 Uninstallable=yes
+#ifdef DevelopmentBuild
+SignTool=srvtest
+SignedUninstaller=yes
+#endif
 
 [Tasks]
 Name: "autostart"; Description: "Start SameRoomVoice automatically when signing in to Windows (all users)"; GroupDescription: "Startup:";
@@ -145,6 +153,14 @@ begin
   ExtractTemporaryFile('SameRoomVoiceAudio.inf');
   ExtractTemporaryFile('SameRoomVoiceAudio.sys');
   ExtractTemporaryFile('SameRoomVoiceAudio.cat');
+#ifdef DevelopmentBuild
+  if not Exec(TempDirectory + '\srv_driver_setup.exe', 'check-test-mode',
+      TempDirectory, SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+  begin
+    Result := 'Development package requires an isolated Windows test-signing VM. Setup does not change Windows security settings.';
+    Exit;
+  end;
+#endif
 
   if ExistingInstall then
   begin

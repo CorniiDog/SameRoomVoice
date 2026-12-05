@@ -164,7 +164,7 @@ Read docs/PROTOCOL.md before touching the wire format. Preserve compatibility wi
 Any installed SameRoomVoice component must have a supported removal path. The native Windows product must include a versioned installer and uninstaller; a ZIP containing loose files or a manual driver-install script alone is not a normal release.
 
 - Package the signed native driver, application, required runtime libraries and licenses together. Use a standard Windows installer technology with Apps & Features / Installed apps registration and an identifiable publisher, version and uninstall command. No third-party virtual cable.
-- Request elevation only for installation, removal, or servicing operations that actually require it; the application itself runs as the signed-in user. Never disable signature enforcement, Secure Boot, or security software.
+- Request elevation only for installation, removal, or servicing operations that actually require it; the application itself runs as the signed-in user. Never weaken the user's normal host security. A disposable development VM may be explicitly configured by its operator for Microsoft's documented test-signing process; SRV never changes BCD, Secure Boot, HVCI, or security configuration.
 - Validate Windows version, architecture, free space, signature and prerequisite requirements before modifying the system. Install or update only SRV-owned files, device instances, driver packages, registry keys and startup entries.
 - Make installation, repair, upgrade and uninstall idempotent and recoverable. Record completed installation steps, roll back partial failures, handle locked files and pending reboot transparently, and preserve the previous working version where practical.
 - Record previous default recording endpoints independently for console, multimedia and communications roles before changing them. On removal or failed setup, restore only roles still pointing at our endpoint, and only to still-valid prior endpoints. If restoration is unavailable, give the user a clear supported manual recovery path. Never overwrite a user's later manual choice.
@@ -224,6 +224,8 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
   - [ ] Deliver versioned Windows installer and uninstaller as part of the same signed distribution; verify clean install, upgrade, repair, failed-install rollback, complete removal and default-endpoint restoration.
     - [x] Windows CI run 47568394602: app and SetupAPI helper compile, CTest 3/3, installer syntax passes.
     - [ ] CI fixture lifecycle regression (real install, app upgrade, repair, uninstall using inert helper); inspect actual run.
+    - [ ] Verify dev-only signed package job (temporary nonexportable cert, SYS/CAT/app/helper/installer/uninstaller; only public CER uploaded).
+    - [ ] Execute native VM smoke test using test-signed package. Hosted CI exercises inert fixture, not kernel installation.
     - [ ] Driver-changing in-place upgrade with recovery. Current source supports same-driver app upgrade/repair and clean uninstall/reinstall for a changed driver.
     - [ ] Verify default-enabled sign-in launch (tray-only), opt-out, separately configurable room auto-join, and uninstall removal of startup registration.
   - [ ] Validate transparent 48 kHz PCM path with no driver effects, avoid local PCM16 conversion, and measure raw quality and end-to-end latency.

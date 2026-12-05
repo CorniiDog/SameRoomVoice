@@ -3,6 +3,7 @@
 #include <cfgmgr32.h>
 #include <newdev.h>
 #include <tlhelp32.h>
+#include <winternl.h>
 
 #include <algorithm>
 #include <array>
@@ -41,6 +42,19 @@ struct DeviceSet {
     DeviceSet(const DeviceSet&) = delete;
     DeviceSet& operator=(const DeviceSet&) = delete;
 };
+
+bool testSigningEnabled() {
+    using Query = NTSTATUS (NTAPI*)(SYSTEM_INFORMATION_CLASS, PVOID, ULONG, PULONG);
+    const auto module = GetModuleHandleW(L"ntdll.dll");
+    if (!module) return false;
+    const auto query = reinterpret_cast<Query>(GetProcAddress(module, "NtQuerySystemInformation"));
+    if (!query) return false;
+    struct CodeIntegrityInfo { ULONG length; ULONG options; } info{sizeof(CodeIntegrityInfo), 0};
+    constexpr auto codeIntegrityClass = static_cast<SYSTEM_INFORMATION_CLASS>(103);
+    constexpr ULONG testSigningFlag = 0x02;
+    return query(codeIntegrityClass, &info, sizeof(info), nullptr) >= 0 &&
+        (info.options & testSigningFlag) != 0;
+}
 
 bool applicationRunning() {
     const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -323,6 +337,9 @@ bool install(const fs::path& inf, const fs::path& journal) {
 
 int wmain(int argc, wchar_t** argv) {
     try {
+        if (argc == 2 && std::wstring_view(argv[1]) == L"check-test-mode") {
+            return testSigningEnabled() ? 0 : 1;
+        }
         if (argc != 4) {
             std::cerr << "Usage: srv_driver_setup install|repair|remove <INF> <journal>\n";
             return 2;

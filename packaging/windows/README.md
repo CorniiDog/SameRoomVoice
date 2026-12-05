@@ -1,6 +1,6 @@
 # Windows installer and uninstaller
 
-Initial implementation; not yet compiled or executed on Windows. Experimental WDK overlay and native-only app routing source exist; signed driver package, release validation and final signing process are not available yet. Do not distribute this as a working installer.
+Installer/helper source compiled on Windows (run 47568394602). Real native lifecycle remains unverified. Experimental WDK overlay and native-only app routing source exist; signed driver package, release validation and final signing process are not available yet. Do not distribute this as a working installer.
 
 ## Layout
 
@@ -30,7 +30,7 @@ Sign the generated setup executable and uninstaller as part of the eventual rele
 
 ## Safety and limitations
 
-The helper refuses to act while SameRoomVoice.exe is running in any session. It checks the MEDIA setup class and exact SRV root hardware ID; it refuses pre-existing devices/packages on install, journals the published OEM INF name and verifies that INF against the bundled copy before removal. It does not use forced driver removal. Windows can require a restart. The initial installer refuses upgrades/repair over an existing installation rather than risk replacing a working driver. Close the tray app before servicing. Native endpoint availability, default-role restoration, user-profile settings removal, firewall cleanup, cross-user lifecycle, rollback under interruption and signed installer/uninstaller are outstanding. The app does not currently create firewall rules. Do not assume that a successful helper exit proves that the recording endpoint is functional. If removal fails, retain the installed package/journal and retry after addressing the error. Installer rollback recovery after a crash or failed journal copy is not yet guaranteed; do not run on a production PC until verified.
+The helper refuses to act while SameRoomVoice.exe is running in any session. It checks the MEDIA setup class and exact SRV root hardware ID; it refuses pre-existing devices/packages on install, journals the published OEM INF name and verifies that INF against the bundled copy before removal. It does not use forced driver removal. Windows can require a restart. The installer supports same-driver app upgrades and repair when all three driver files match. Driver-changing upgrades require uninstall/reinstall until transactional replacement is verified. Close the tray app before servicing. Native endpoint availability, default-role restoration, user-profile settings removal, firewall cleanup, cross-user lifecycle, rollback under interruption and signed installer/uninstaller are outstanding. The app does not currently create firewall rules. Do not assume that a successful helper exit proves that the recording endpoint is functional. If removal fails, retain the installed package/journal and retry after addressing the error. Installer rollback recovery after a crash or failed journal copy is not yet guaranteed; do not run on a production PC until verified.
 
 ## VM acceptance checklist
 
@@ -43,3 +43,5 @@ The helper refuses to act while SameRoomVoice.exe is running in any session. It 
 - [ ] No unrelated audio device or driver changes; test multiple users and repeated installs.
 
 References: Microsoft SetupAPI/NewDev documentation; Inno Setup event functions and registry/task documentation.
+
+Development-only package and isolated VM procedure: see `DEV-TESTING.md`. The build generates a test certificate and signed payload; no BCD or security settings are changed by SRV. Release signing remains separate.

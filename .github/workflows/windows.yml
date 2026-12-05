@@ -61,6 +61,15 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-dev-app-input
+          path: |
+            dist/
+            build/Release/srv_driver_setup.exe
+          retention-days: 7
+          if-no-files-found: error
+
   native-driver-compile:
     # A hosted runner can compile WDK code, but cannot establish real microphone quality.
     runs-on: windows-2025-vs2026
@@ -83,3 +92,49 @@ jobs:
       - name: Compile experimental native WaveRT driver (no installation)
         shell: pwsh
         run: ./drivers/windows/virtual_microphone/wavert/build-driver.ps1 -UpstreamRoot upstream-wdk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-unsigned-driver-build-input-NOT-FOR-INSTALL
+          path: |
+            upstream-wdk/audio/simpleaudiosample/x64/Release/package/
+            upstream-wdk/LICENSE
+          retention-days: 7
+          if-no-files-found: error
+
+  development-package:
+    needs: [windows, native-driver-compile]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-dev-app-input
+          path: dev-input/app
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-unsigned-driver-build-input-NOT-FOR-INSTALL
+          path: dev-input/wdk
+      - name: Restore pinned WDK tools
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Windows.WDK.x64 -Version 10.0.28000.3231 -OutputDirectory dev-tools -NonInteractive
+          if ($LASTEXITCODE -ne 0) { throw 'WDK tools restore failed' }
+      - name: Create ephemeral test-signed VM package
+        shell: pwsh
+        run: |
+          $inf = Get-ChildItem dev-input/wdk -Recurse -Filter SameRoomVoiceAudio.inf | Select-Object -First 1
+          $helper = Get-ChildItem dev-input/app -Recurse -Filter srv_driver_setup.exe | Select-Object -First 1
+          $app = Get-ChildItem dev-input/app -Recurse -Filter SameRoomVoice.exe | Select-Object -First 1
+          $license = Get-ChildItem dev-input/wdk -Recurse -Filter LICENSE | Select-Object -First 1
+          if (!$inf -or !$helper -or !$app -or !$license) { throw 'Build inputs missing' }
+          ./packaging/windows/build-dev-package.ps1 -AppDir $app.DirectoryName -DriverHelper $helper.FullName -UnsignedDriverDir $inf.DirectoryName -UpstreamLicense $license.FullName -WdkRoot dev-tools/Microsoft.Windows.WDK.x64.10.0.28000.3231 -Version 0.1.0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SameRoomVoice-DEV-TEST-VM-only
+          path: out/dev-vm-package/
+          retention-days: 7
+          if-no-files-found: error
