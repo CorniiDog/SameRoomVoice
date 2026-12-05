@@ -1,0 +1,21 @@
+{
+  "scenario": "Synthetic 48 kHz eSpeak two speakers; fixed delay/reflection paths; peer microphone includes local bleed; ideal common clock and aligned frame boundaries.",
+  "peer_only": {
+    "error_reduction_db": 11.34,
+    "input_error_rms": 0.023892,
+    "output_error_rms": 0.006474
+  },
+  "overlap": {
+    "error_reduction_db": 10.51,
+    "input_error_rms": 0.025424,
+    "output_error_rms": 0.007578
+  },
+  "local_only": {
+    "error_reduction_db": 0.01,
+    "input_error_rms": 0.000506,
+    "output_error_rms": 0.000505
+  },
+  "local_only_level_change_db": -0.001,
+  "duration_seconds": 24,
+  "limitations": "No physical microphones, live LAN, independent clocks, GUI, Windows driver or end-to-end latency tested."
+}

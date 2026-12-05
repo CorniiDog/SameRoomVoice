@@ -1,0 +1,10 @@
+Internal ctest changing into directory: /mnt/data/srv-build
+Test project /mnt/data/srv-build
+    Start 1: srv_core_tests
+1/1 Test #1: srv_core_tests ...................   Passed    0.17 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.17 sec
+NLMS synthetic attenuation: 103.125 dB
+PASS: passthrough, adaptive FIR, SPSC ordering, authenticated encryption, wrong key, tamper, epoch and replay tests

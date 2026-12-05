@@ -1,0 +1,70 @@
+#include "app/Engine.hpp"
+#include "protocol/RoomCipher.hpp"
+#include <QAudioSource>
+#include <QAudioSink>
+#include <QAudioFormat>
+#include <QDateTime>
+#include <QIODevice>
+#include <QTimer>
+#include <QUdpSocket>
+#include <QNetworkDatagram>
+#include <QNetworkInterface>
+#include <QtEndian>
+#include <algorithm>
+#include <chrono>
+#include <deque>
+#include <map>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+namespace srv {
+namespace {using namespace std::chrono_literals;
+std::int64_t nowUs(){return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
+QAudioFormat formatFor(const QAudioDevice& d){QAudioFormat f;f.setSampleRate(sampleRate);f.setChannelCount(1);f.setSampleFormat(QAudioFormat::Int16);if(d.isFormatSupported(f))return f;f.setChannelCount(2);if(d.isFormatSupported(f))return f;return {};}
+std::int16_t pcm(float x){return static_cast<std::int16_t>(std::lrint(std::clamp(x,-1.f,.999969f)*32768.f));}
+}
+class AudioWorker final:public QObject {
+ Shared& s; Engine* owner; QAudioSource* source=nullptr; QAudioSink* sink=nullptr; QIODevice *in=nullptr,*out=nullptr; QTimer* timer=nullptr; QByteArray pending,writePending; QAudioFormat inFmt,outFmt; std::int64_t nextTime=0;
+public:
+ AudioWorker(Shared& sh,Engine* e):s(sh),owner(e){}
+ void stop(){s.audioReady=false;if(timer){timer->stop();delete timer;timer=nullptr;}if(source){source->stop();delete source;source=nullptr;}if(sink){sink->stop();delete sink;sink=nullptr;}in=out=nullptr;pending.clear();writePending.clear();nextTime=0;}
+ void start(QAudioDevice input,QAudioDevice output){stop();if(input.isNull()||output.isNull()){emit owner->notice("Select a physical microphone and a virtual cable playback device.");return;}inFmt=formatFor(input);outFmt=formatFor(output);if(!inFmt.isValid()||!outFmt.isValid()){emit owner->notice("Both devices must support 48 kHz PCM16 mono or stereo. Check Windows sound format.");return;}
+  source=new QAudioSource(input,inFmt,this);sink=new QAudioSink(output,outFmt,this);source->setBufferSize(4*blockSize*inFmt.bytesPerFrame());sink->setBufferSize(4*blockSize*outFmt.bytesPerFrame());in=source->start();out=sink->start();if(!in||!out){stop();emit owner->notice("Could not open selected audio devices.");return;}s.audioReady=true;
+  connect(in,&QIODevice::readyRead,this,[this]{capture();});timer=new QTimer(this);timer->setTimerType(Qt::PreciseTimer);timer->setInterval(3);connect(timer,&QTimer::timeout,this,[this]{capture();play();if(source->state()==QAudio::StoppedState||sink->state()==QAudio::StoppedState){s.audioReady=false;}});timer->start();}
+ void capture(){if(!in||!s.audioReady)return;pending+=in->readAll();const int stride=inFmt.bytesPerFrame(),bytes=blockSize*stride;if(pending.size()>bytes*20){pending.remove(0,pending.size()-bytes*4);nextTime=0;++s.dropped;}const auto estimated=nowUs()-static_cast<std::int64_t>(pending.size()/stride)*1000000/sampleRate;if(!nextTime||std::llabs(nextTime-estimated)>100000)nextTime=estimated; // estimate capture clock from delivered buffers; not hardware timestamps
+  while(pending.size()>=bytes){TimedFrame f;f.timeUs=nextTime;nextTime+=10000;auto p=reinterpret_cast<const uchar*>(pending.constData());for(int i=0;i<blockSize;i++){float sum=0;for(int c=0;c<inFmt.channelCount();c++)sum+=qFromLittleEndian<qint16>(p+i*stride+c*2)/32768.f;f.samples[i]=sum/inFmt.channelCount();}pending.remove(0,bytes);if(!s.capture.push(f))++s.dropped;}}
+ void play(){if(!out||!s.audioReady)return;TimedFrame f;while(s.output.pop(f)){if(writePending.size()>outFmt.bytesPerFrame()*blockSize*6){writePending.clear();++s.dropped;}QByteArray bytes(blockSize*outFmt.bytesPerFrame(), char(0));auto p=reinterpret_cast<uchar*>(bytes.data());for(int i=0;i<blockSize;i++)for(int c=0;c<outFmt.channelCount();c++)qToLittleEndian<qint16>(pcm(f.samples[i]),p+i*outFmt.bytesPerFrame()+2*c);writePending+=bytes;}if(!writePending.isEmpty()){auto n=out->write(writePending.constData(),std::max<qint64>(0,std::min<qint64>(writePending.size(),sink->bytesFree())));if(n>0)writePending.remove(0,n);}}
+};
+class NetworkWorker final:public QObject {
+ Shared& s; Engine* owner; QUdpSocket* socket=nullptr; QTimer* timer=nullptr; std::unique_ptr<RoomCipher> cipher; QHostAddress group; std::uint64_t session=0; std::uint32_t sequence=0; bool requested=false; std::int64_t nextHeartbeat=0,nextRetry=0; static constexpr quint16 port=45862;
+ struct Seen {ReplayWindow replay; std::int64_t last=0;};std::map<std::uint64_t,Seen> seen;
+public:
+ NetworkWorker(Shared& sh,Engine* e):s(sh),owner(e){}
+ void closeSocket(){s.joined=false;if(socket){socket->close();delete socket;socket=nullptr;}s.peers=0;++s.generation;}
+ void stop(){requested=false;closeSocket();seen.clear();cipher.reset();if(timer){timer->stop();delete timer;timer=nullptr;}TimedFrame f;while(s.transmit.pop(f)){};s.invalid=0;}
+ void start(QString code){stop();try{cipher=std::make_unique<RoomCipher>(code.toStdString());group=QHostAddress(QString::fromStdString(cipher->multicastGroup()));session=randomSession();sequence=0;requested=true;nextHeartbeat=nextRetry=0;timer=new QTimer(this);timer->setTimerType(Qt::PreciseTimer);timer->setInterval(5);connect(timer,&QTimer::timeout,this,[this]{tick();});timer->start();tick();}catch(const std::exception& e){emit owner->notice(QString::fromUtf8(e.what()));stop();}}
+ void join(){closeSocket();socket=new QUdpSocket(this);if(!socket->bind(QHostAddress::AnyIPv4,port,QUdpSocket::ShareAddress|QUdpSocket::ReuseAddressHint)||!socket->joinMulticastGroup(group)){closeSocket();emit owner->notice("Multicast unavailable; retrying. Check LAN and firewall.");return;}socket->setSocketOption(QAbstractSocket::MulticastTtlOption,1);socket->setSocketOption(QAbstractSocket::MulticastLoopbackOption,1);connect(socket,&QUdpSocket::readyRead,this,[this]{read();});s.joined=true;nextHeartbeat=0;}
+ void send(std::span<const std::uint8_t> payload){if(!socket||!cipher)return;if(sequence==std::numeric_limits<std::uint32_t>::max()){session=randomSession();sequence=0;}auto b=cipher->seal(session,sequence++,currentEpoch(),payload);socket->writeDatagram(reinterpret_cast<const char*>(b.data()),b.size(),group,port);}
+ void tick(){if(!requested)return;try{const auto now=nowUs();if(!s.joined&&now>=nextRetry){nextRetry=now+2000000;join();}TimedFrame f;if(!s.joined){while(s.transmit.pop(f)){}return;}if(now>=nextHeartbeat){const std::array<std::uint8_t,1> hb{1};send(hb);nextHeartbeat=now+1000000+static_cast<int>(session%50000);}
+  while(s.transmit.pop(f)){if(!s.audioReady||now-f.timeUs>200000)continue;std::array<std::uint8_t,1+8+blockSize*2> p{};p[0]=2;qToBigEndian<quint64>(static_cast<quint64>(f.timeUs),p.data()+1);for(int i=0;i<blockSize;i++)qToLittleEndian<qint16>(pcm(f.samples[i]),p.data()+9+i*2);send(p);}
+  int count=0;for(auto it=seen.begin();it!=seen.end();){if(now-it->second.last>180000000)it=seen.erase(it);else{if(now-it->second.last<5000000)++count;++it;}}s.peers=count;
+ }catch(const std::exception& e){emit owner->notice(QString::fromUtf8(e.what()));closeSocket();nextRetry=nowUs()+2000000;}}
+ void read(){try{while(socket&&socket->hasPendingDatagrams()){auto d=socket->receiveDatagram(1200).data();Packet p;const auto raw=std::span(reinterpret_cast<const std::uint8_t*>(d.constData()),static_cast<std::size_t>(d.size()));if(!cipher->open(raw,currentEpoch(),p)){++s.invalid;continue;}if(p.session==session)continue;if(p.payload.size()!=1&&p.payload.size()!=1+8+blockSize*2)continue;if((p.payload[0]==1&&p.payload.size()!=1)||(p.payload[0]==2&&p.payload.size()!=1+8+blockSize*2)||(p.payload[0]!=1&&p.payload[0]!=2))continue;if(!seen.contains(p.session)&&seen.size()>=1024)continue;auto& peer=seen[p.session];if(!peer.replay.accept(p.sequence))continue;peer.last=nowUs();if(p.payload[0]==2){TimedFrame f;f.session=p.session;const auto stamp=qFromBigEndian<quint64>(p.payload.data()+1);if(stamp>static_cast<quint64>(peer.last+2000000)||stamp<static_cast<quint64>(peer.last-2000000)){++s.invalid;continue;}f.timeUs=static_cast<std::int64_t>(stamp);for(int i=0;i<blockSize;i++)f.samples[i]=qFromLittleEndian<qint16>(p.payload.data()+9+i*2)/32768.f;if(!s.receive.push(f))++s.dropped;}}}catch(const std::exception& e){emit owner->notice(QString::fromUtf8(e.what()));}}
+};
+Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,this)),network_(new NetworkWorker(shared_,this)){
+ audio_->moveToThread(&audioThread_);network_->moveToThread(&networkThread_);connect(&audioThread_,&QThread::finished,audio_,&QObject::deleteLater);connect(&networkThread_,&QThread::finished,network_,&QObject::deleteLater);audioThread_.start();networkThread_.start();
+ dsp_=std::jthread([this](std::stop_token stop){auto filter=makeFilter("nlms");std::deque<TimedFrame> local;std::map<std::uint64_t,std::deque<TimedFrame>> remote;unsigned gen=0;bool previousReady=false;while(!stop.stop_requested()){bool work=false;TimedFrame f;auto g=shared_.generation.load();bool ready=shared_.audioReady.load();if(g!=gen||ready!=previousReady){gen=g;previousReady=ready;local.clear();remote.clear();filter->reset();while(shared_.receive.pop(f)){};}
+  while(shared_.receive.pop(f)){work=true;if(!shared_.joined||!ready)continue;if(!remote.contains(f.session)&&remote.size()>=64)continue;auto& q=remote[f.session];auto pos=std::lower_bound(q.begin(),q.end(),f.timeUs,[](const TimedFrame& a,std::int64_t t){return a.timeUs<t;});if(pos==q.end()||pos->timeUs!=f.timeUs)q.insert(pos,f);while(q.size()>24)q.pop_front();}
+  while(shared_.capture.pop(f)){work=true;if(!ready)continue;if(shared_.joined&&!shared_.transmit.push(f))++shared_.dropped;local.push_back(f);}
+  // Fixed 40 ms local lookahead gives reference packets time to arrive. Wall-clock timestamps are a prototype only.
+  while(!local.empty()&&nowUs()-local.front().timeUs>=40000){work=true;auto x=local.front();local.pop_front();std::array<Samples,8> aligned{};std::array<Reference,8> refs{};std::size_t n=0;
+   for(auto it=remote.begin();it!=remote.end();){auto& q=it->second;while(!q.empty()&&q.front().timeUs<x.timeUs-120000)q.pop_front();if(q.empty()){it=remote.erase(it);continue;}if(n<refs.size()&&shared_.joined){auto target=x.timeUs-3000;auto best=std::min_element(q.begin(),q.end(),[&](const TimedFrame& a,const TimedFrame& b){return std::llabs(a.timeUs-target)<std::llabs(b.timeUs-target);});if(std::llabs(best->timeUs-target)<15000){aligned[n]=best->samples;refs[n]={it->first,&aligned[n]};++n;}}++it;}
+   TimedFrame y=x;if(!shared_.bypass&&n)filter->process(x.samples,std::span(refs.data(),n),y.samples);else filter->process(x.samples,{},y.samples);if(!shared_.output.push(y))++shared_.dropped;}
+  if(!work)std::this_thread::sleep_for(1ms);
+ }});
+}
+Engine::~Engine(){QMetaObject::invokeMethod(network_,[this]{network_->stop();},Qt::BlockingQueuedConnection);QMetaObject::invokeMethod(audio_,[this]{audio_->stop();},Qt::BlockingQueuedConnection);dsp_.request_stop();dsp_.join();networkThread_.quit();audioThread_.quit();networkThread_.wait();audioThread_.wait();}
+void Engine::configureAudio(QAudioDevice input,QAudioDevice output){QMetaObject::invokeMethod(audio_,[this,input,output]{audio_->start(input,output);},Qt::QueuedConnection);}
+void Engine::connectRoom(QString code){QMetaObject::invokeMethod(network_,[this,code]{network_->start(code);},Qt::QueuedConnection);}
+void Engine::disconnectRoom(){QMetaObject::invokeMethod(network_,[this]{network_->stop();},Qt::QueuedConnection);}
+}
