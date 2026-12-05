@@ -7,7 +7,35 @@
 #include <cmath>
 #include <thread>
 #define CHECK(x) do{if(!(x))throw std::runtime_error("check failed: " #x);}while(0)
-int main(){try{using namespace srv;auto p=makeFilter("nlms");Samples x{},y{},ref{};x.fill(.2f);p->process(x,{},y);CHECK(x==y);auto bypass=makeFilter("passthrough");Reference r{1,&ref};bypass->process(x,std::span(&r,1),y);CHECK(x==y);
+namespace {
+void referenceGapRegression(){
+ using namespace srv;
+ FilterConfig cfg;cfg.taps=32;cfg.maxReferences=1;cfg.referenceHoldBlocks=10;
+ auto f=makeFilter("nlms",cfg);Samples local{},remote{},out{};
+ std::mt19937 rng(77);std::uniform_real_distribution<float> noise(-.5f,.5f);
+ Reference ref{42,&remote};
+ auto fill=[&]{for(int i=0;i<blockSize;++i){remote[i]=noise(rng);local[i]=.25f*remote[i];}};
+ auto ratio=[&]{double a=0,b=0;for(int i=0;i<blockSize;++i){a+=out[i]*out[i];b+=local[i]*local[i];}return a/b;};
+ for(int i=0;i<200;++i){fill();f->process(local,std::span(&ref,1),out);}CHECK(ratio()<.03);
+ // A missing frame is forwarded untouched; do not replay a previous reference.
+ for(int i=0;i<3;++i){fill();f->process(local,{},out);CHECK(out==local);}
+ // Resume during double-talk (adaptation prohibited). A retained filter can still cancel.
+ for(int i=0;i<blockSize;++i){remote[i]=noise(rng);local[i]=.25f*remote[i]+.30f;}
+ f->process(local,std::span(&ref,1),out);double residual=0,original=0;for(int i=200;i<blockSize;++i){residual+=(out[i]-.30f)*(out[i]-.30f);original+=(local[i]-.30f)*(local[i]-.30f);}
+ // The gain gate may reduce cancellation when the desired voice dominates.
+ CHECK(residual<original*.85);
+ // Long gaps expire the cached coefficients: no stale subtraction on a new acoustic path.
+ for(unsigned i=0;i<=cfg.referenceHoldBlocks;++i){f->process(local,{},out);CHECK(out==local);}
+ f->process(local,std::span(&ref,1),out);CHECK(out==local);
+ // Absent references must not monopolize capacity when a new peer joins.
+ for(int i=0;i<200;++i){fill();f->process(local,std::span(&ref,1),out);}
+ Reference replacement{43,&remote};
+ for(int i=0;i<200;++i){fill();f->process(local,std::span(&replacement,1),out);}CHECK(ratio()<.03);
+ f->reset();f->process(local,{},out);CHECK(out==local);
+ std::cout<<"PASS: short reference gap retention, stale history exclusion, expiry and capacity replacement\n";
+}
+}
+int main(){try{referenceGapRegression();using namespace srv;auto p=makeFilter("nlms");Samples x{},y{},ref{};x.fill(.2f);p->process(x,{},y);CHECK(x==y);auto bypass=makeFilter("passthrough");Reference r{1,&ref};bypass->process(x,std::span(&r,1),y);CHECK(x==y);
  std::mt19937 rng(12);std::uniform_real_distribution<float> rand(-.5f,.5f);double before=0,after=0;for(int k=0;k<150;k++){for(int i=0;i<blockSize;i++){ref[i]=rand(rng);x[i]=ref[i]*.25f;}p->process(x,std::span(&r,1),y);if(k>100)for(int i=0;i<blockSize;i++){before+=x[i]*x[i];after+=y[i]*y[i];}}CHECK(after<before*.03);p->process(x,{},y);CHECK(x==y);std::cout<<"NLMS synthetic attenuation: "<<10*log10(before/after)<<" dB\n";
  SpscQueue<int,8> q;for(int i=0;i<7;i++)CHECK(q.push(i));CHECK(!q.push(7));int n;for(int i=0;i<7;i++){CHECK(q.pop(n));CHECK(n==i);}CHECK(!q.pop(n));std::jthread producer([&]{for(int i=0;i<100000;i++)while(!q.push(i))std::this_thread::yield();});for(int i=0;i<100000;i++){while(!q.pop(n))std::this_thread::yield();CHECK(n==i);}producer.join();
  auto code=generateRoomCode();RoomCipher a(code),b(code),wrong(generateRoomCode());auto id=randomSession();std::vector<uint8_t> data{1,2,3,4};auto bytes=a.seal(id,3,100,data);Packet packet;CHECK(b.open(bytes,100,packet));CHECK(packet.payload==data&&packet.session==id&&packet.sequence==3);CHECK(b.open(bytes,101,packet));CHECK(!b.open(bytes,102,packet));CHECK(!wrong.open(bytes,100,packet));bytes.back()^=1;CHECK(!b.open(bytes,100,packet));CHECK(a.multicastGroup()==b.multicastGroup());ReplayWindow w;CHECK(w.accept(20));CHECK(!w.accept(20));CHECK(w.accept(18));CHECK(!w.accept(18));CHECK(w.accept(100));CHECK(!w.accept(20));std::cout<<"PASS: passthrough, adaptive FIR, SPSC ordering, authenticated encryption, wrong key, tamper, epoch and replay tests\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
