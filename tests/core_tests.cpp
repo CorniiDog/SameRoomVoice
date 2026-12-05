@@ -2,6 +2,8 @@
 #include "dsp/SpscQueue.hpp"
 #include "protocol/RoomCipher.hpp"
 #include "network/ReferenceTimeline.hpp"
+#include "dsp/algorithms/synchronization/gcc_phat/GccPhat.hpp"
+#include <limits>
 #include <iostream>
 #include <stdexcept>
 #include <random>
@@ -9,6 +11,27 @@
 #include <thread>
 #define CHECK(x) do{if(!(x))throw std::runtime_error("check failed: " #x);}while(0)
 namespace {
+void gccPhatRegression(){
+ using namespace srv;
+ GccPhat estimator;Samples local{},reference{};
+ std::mt19937 rng(1234);std::uniform_real_distribution<float> noise(-.5f,.5f);
+ for(auto& v:reference)v=noise(rng);
+ for(int delay:{-117,-25,0,37,119}){
+  for(int i=0;i<blockSize;++i){int j=i-delay;local[i]=(j>=0&&j<blockSize?-.6f*reference[j]:0.f)+.12f*noise(rng);}
+  auto r=estimator.estimate(local,reference,150);CHECK(r.valid);CHECK(std::abs(r.delaySamples-delay)<.3f);
+ }
+ // Fractional delay using linear interpolation: check approximate, not exact, sub-sample recovery.
+ for(int i=0;i<blockSize;++i)local[i]=i>=21?.7f*reference[i-20]+.3f*reference[i-21]:0.f;
+ auto frac=estimator.estimate(local,reference,150);CHECK(frac.valid);CHECK(std::abs(frac.delaySamples-20.3f)<.35f);
+ for(auto& v:local)v=noise(rng);CHECK(!estimator.estimate(local,reference,150).valid);
+ local.fill(0);CHECK(!estimator.estimate(local,reference,150).valid);
+ local.fill(.2f);CHECK(!estimator.estimate(local,reference,150).valid);
+ local[0]=std::numeric_limits<float>::quiet_NaN();CHECK(!estimator.estimate(local,reference,150).valid);
+ for(int i=0;i<blockSize;++i){reference[i]=std::sin(i*2.f*3.14159265359f/16.f);local[i]=std::sin((i-32)*2.f*3.14159265359f/16.f);}
+ CHECK(!estimator.estimate(local,reference,150).valid);
+ CHECK(!estimator.estimate(local,reference,240).valid);
+ std::cout<<"PASS: GCC-PHAT signed delays, polarity, noise, fractional estimate and ambiguous-input rejection\n";
+}
 void timelineRegression(){
  using namespace srv;
  ReferenceTimeline q; Samples out{};
@@ -53,7 +76,7 @@ void referenceGapRegression(){
  std::cout<<"PASS: short reference gap retention, stale history exclusion, expiry and capacity replacement\n";
 }
 }
-int main(){try{timelineRegression();referenceGapRegression();using namespace srv;auto p=makeFilter("nlms");Samples x{},y{},ref{};x.fill(.2f);p->process(x,{},y);CHECK(x==y);auto bypass=makeFilter("passthrough");Reference r{1,&ref};bypass->process(x,std::span(&r,1),y);CHECK(x==y);
+int main(){try{gccPhatRegression();timelineRegression();referenceGapRegression();using namespace srv;auto p=makeFilter("nlms");Samples x{},y{},ref{};x.fill(.2f);p->process(x,{},y);CHECK(x==y);auto bypass=makeFilter("passthrough");Reference r{1,&ref};bypass->process(x,std::span(&r,1),y);CHECK(x==y);
  std::mt19937 rng(12);std::uniform_real_distribution<float> rand(-.5f,.5f);double before=0,after=0;for(int k=0;k<150;k++){for(int i=0;i<blockSize;i++){ref[i]=rand(rng);x[i]=ref[i]*.25f;}p->process(x,std::span(&r,1),y);if(k>100)for(int i=0;i<blockSize;i++){before+=x[i]*x[i];after+=y[i]*y[i];}}CHECK(after<before*.03);p->process(x,{},y);CHECK(x==y);std::cout<<"NLMS synthetic attenuation: "<<10*log10(before/after)<<" dB\n";
  SpscQueue<int,8> q;for(int i=0;i<7;i++)CHECK(q.push(i));CHECK(!q.push(7));int n;for(int i=0;i<7;i++){CHECK(q.pop(n));CHECK(n==i);}CHECK(!q.pop(n));std::jthread producer([&]{for(int i=0;i<100000;i++)while(!q.push(i))std::this_thread::yield();});for(int i=0;i<100000;i++){while(!q.pop(n))std::this_thread::yield();CHECK(n==i);}producer.join();
  auto code=generateRoomCode();RoomCipher a(code),b(code),wrong(generateRoomCode());auto id=randomSession();std::vector<uint8_t> data{1,2,3,4};auto bytes=a.seal(id,3,100,data);Packet packet;CHECK(b.open(bytes,100,packet));CHECK(packet.payload==data&&packet.session==id&&packet.sequence==3);CHECK(b.open(bytes,101,packet));CHECK(!b.open(bytes,102,packet));CHECK(!wrong.open(bytes,100,packet));bytes.back()^=1;CHECK(!b.open(bytes,100,packet));CHECK(a.multicastGroup()==b.multicastGroup());ReplayWindow w;CHECK(w.accept(20));CHECK(!w.accept(20));CHECK(w.accept(18));CHECK(!w.accept(18));CHECK(w.accept(100));CHECK(!w.accept(20));std::cout<<"PASS: passthrough, adaptive FIR, SPSC ordering, authenticated encryption, wrong key, tamper, epoch and replay tests\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
