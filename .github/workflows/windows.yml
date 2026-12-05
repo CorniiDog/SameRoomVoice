@@ -68,6 +68,8 @@ jobs:
           repository: microsoft/Windows-driver-samples
           ref: bc620750290b6bd463a8168ade5e54255ab9cac7
           path: upstream-wdk
+          sparse-checkout: |
+            audio/simpleaudiosample
           persist-credentials: false
       - uses: microsoft/setup-msbuild@v2
       - name: Compile experimental native WaveRT driver (no installation)

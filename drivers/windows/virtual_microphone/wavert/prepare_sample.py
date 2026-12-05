@@ -20,12 +20,23 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
+def encoding_for(path):
+    # Git working-tree-encoding converts INX files to UTF-16 on Windows.
+    prefix = path.read_bytes()[:3]
+    if prefix.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16"
+    if prefix.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+    return "utf-8"
+
+
 def read(path):
-    return path.read_text(encoding="utf-8-sig")
+    return path.read_text(encoding=encoding_for(path))
 
 
 def write(path, text):
-    path.write_text(text, encoding="utf-8", newline="\n")
+    # Preserve the upstream INF/BOM encoding and normalize line endings.
+    path.write_text(text, encoding=encoding_for(path), newline="\n")
 
 
 def prepare(root):
