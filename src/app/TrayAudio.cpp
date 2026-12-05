@@ -44,10 +44,11 @@ void Tray::restore() {
         notice_ = missingDriverMessage;
     }
     if (!physical_.isNull() && native.available()) {
-        engine_.configureAudio(physical_, renderEndpoint_);
-        if (startup_->isChecked() && !room_->text().isEmpty()) {
-            toggle();
-        }
+        autoJoin_ = startup_->isChecked() && !room_->text().isEmpty();
+        pendingAudioRequest_ = engine_.configureAudio(physical_, renderEndpoint_);
+    } else {
+        QString detail;
+        if (!restoreDefaultCapture(detail)) notice_ += " " + detail;
     }
 }
 
@@ -65,12 +66,51 @@ void Tray::applyAudio(const QAudioDevice& input) {
     physical_ = input;
     renderEndpoint_ = native.render;
     virtualMic_ = native.capture;
-    settings_.setValue("physical", input.id());
-    engine_.configureAudio(physical_, renderEndpoint_);
-
-    notice_ = "Opening native microphone transport. Select the SRV recording endpoint in Windows Sound settings after the audio status becomes active.";
-    openSoundSettings();
+    changeDefaults_ = true;
+    autoJoin_ = false;
+    pendingAudioRequest_ = engine_.configureAudio(physical_, renderEndpoint_);
+    notice_ = "Opening native microphone transport...";
     refresh();
+}
+
+void Tray::handleAudioConfigured(quint64 request, bool success) {
+    if (request != pendingAudioRequest_) return;
+    pendingAudioRequest_ = 0;
+    const bool change = changeDefaults_;
+    const bool join = autoJoin_;
+    changeDefaults_ = autoJoin_ = false;
+    previouslyReady_ = success && engine_.audioReady();
+    if (!previouslyReady_) {
+        QString recovery;
+        restoreDefaultCapture(recovery);
+        notice_ = "Native audio failed. " + recovery;
+        refresh();
+        return;
+    }
+    settings_.setValue("physical", physical_.id());
+    QString detail;
+    const bool configured = change ? configureDefaultCapture(virtualMic_.id(), detail)
+                                   : resumeDefaultCapture(virtualMic_.id(), detail);
+    if (join && !requested_ && startup_->isChecked()) toggle();
+    notice_ = detail;
+    if (!configured && change) {
+        QMessageBox message(QMessageBox::Warning, "Recording defaults", detail, QMessageBox::Ok, &panel_);
+        auto* manual = message.addButton("Open Sound settings", QMessageBox::ActionRole);
+        message.exec();
+        if (message.clickedButton() == manual) openSoundSettings();
+    }
+    refresh();
+}
+
+void Tray::checkAudioFailure() {
+    if (pendingAudioRequest_) return;
+    const bool ready = engine_.audioReady();
+    if (previouslyReady_ && !ready) {
+        QString recovery;
+        restoreDefaultCapture(recovery);
+        notice_ = "Audio stopped. " + recovery;
+    }
+    previouslyReady_ = ready;
 }
 
 void Tray::setupAudio(bool manual) {

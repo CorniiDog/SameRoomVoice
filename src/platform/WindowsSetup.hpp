@@ -7,5 +7,7 @@ QString unprotectSecret(const QByteArray& secret);
 bool setStartup(bool enabled);
 bool configureDefaultCapture(const QByteArray& endpointId,QString& detail);
 bool isDefaultCapture(const QByteArray& endpointId);
+bool restoreDefaultCapture(QString& detail, bool forgetPreference = false);
+bool resumeDefaultCapture(const QByteArray& endpointId, QString& detail);
 void openSoundSettings();
 }
