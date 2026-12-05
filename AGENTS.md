@@ -211,12 +211,13 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Separate audio capture/output, networking, crypto, DSP pipeline and GUI into focused modules where appropriate; maintain portable tests.
 - [ ] Add hardware sample counters and stable capture timestamps; separate monotonic scheduling from UTC epochs.
 - [ ] Implement bounded per-peer sequence-aware jitter buffers, loss/reorder handling and stale-reference rejection.
+  - [x] Fixed-capacity per-session reference timeline with sequence/timestamp duplicate rejection, reordering, deadline closure and single-use consumption; portable regression passed (2026-12-05). Windows/LAN integration and adaptive jitter remain unverified.
 - [ ] Implement GCC-PHAT or equivalent delay estimation, confidence gating and fractional-sample alignment.
 - [ ] Estimate independent microphone sampling-rate offsets; implement asynchronous resampling with drift regression tests.
 - [ ] Add modular ISynchronizer, IVoiceActivityDetector, IReferenceSelector and IPostProcessor contracts as implementations require them.
 - [ ] Implement robust double-talk/local-speaker protection, adaptation freeze/recovery and foreground/background or equivalent safe filter recalibration.
 - [ ] Avoid filter resets on brief packet gaps; smoothly crossfade reference changes and bypass transitions.
-  - [x] Filter-level bounded reference-gap retention, immediate stale-history clearing, expiry and capacity replacement; portable regression and speech benchmark passed (2026-12-05, see docs/TEST_RESULTS.md). Upstream sequence-aware buffering and removal crossfades remain pending.
+  - [x] Filter-level bounded reference-gap retention, immediate stale-history clearing, expiry and capacity replacement; portable regression and speech benchmark passed (2026-12-05, see docs/TEST_RESULTS.md). Reference timeline added separately; removal crossfades remain pending.
 - [ ] Implement acoustic relevance-based dynamic reference selection; benchmark 2, 4, 8+ nodes without a hard room limit.
 - [ ] Evaluate PBFDAF for longer acoustic paths; compare NLMS, MWF, MVDR/DANSE candidates on overlapping and contaminated speech.
 - [ ] Add optional conservative residual suppression/limiter without damaging speech.
