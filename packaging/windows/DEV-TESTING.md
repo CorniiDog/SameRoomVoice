@@ -5,7 +5,11 @@ experimental driver on a daily-use machine. The development package is separate
 from the production signing path. CI creates a temporary, nonexportable
 self-signed certificate, signs the SYS before regenerating the CAT, signs the
 catalog, app, helper, installer and uninstaller, then deletes its private key.
-The public CER is shipped with the development package and expires in 30 days.
+The public CER is shipped with the development package and has a ten-year
+validity period from issuance. This only extends test-certificate validity;
+it does not grant Microsoft trust, enable normal Secure Boot installation,
+or extend GitHub artifact retention. Each CI build still generates its own
+certificate and destroys the private key, so a new package has a new signer.
 
 ## VM setup and testing
 
@@ -13,7 +17,7 @@ The public CER is shipped with the development package and expires in 30 days.
    only: https://learn.microsoft.com/en-us/windows-hardware/drivers/install/the-testsigning-boot-configuration-option
    Setup queries the test-signing Code Integrity flag and refuses to run without
    it. Setup never changes BCD, Secure Boot, HVCI or other security settings.
-2. Verify the artifact and SHA256 hashes from this private repository. Import
+2. Verify the artifact and SHA256 hashes from this public repository's trusted main workflow. Import
    only the expected public certificate into the VM's LocalMachine Trusted Root
    and Trusted Publishers stores as described by Microsoft:
    https://learn.microsoft.com/en-us/windows-hardware/drivers/install/installing-test-certificates

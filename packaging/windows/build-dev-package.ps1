@@ -41,7 +41,15 @@ try {
     foreach ($file in @('SameRoomVoiceAudio.inf','SameRoomVoiceAudio.sys')) {
         Copy-Item (Join-Path $UnsignedDriverDir $file) "$stage/driver"
     }
-    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject ("CN=SameRoomVoice Development Test " + [guid]::NewGuid()) -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(30)
+    # Ten-year validity applies only to this self-signed test certificate.
+    # A fresh nonexportable private key is created per build and destroyed below.
+    # This is not Microsoft kernel-mode signing or a reusable release credential.
+    $testCertificateNotAfter = (Get-Date).AddYears(10)
+    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject ("CN=SameRoomVoice Development Test " + [guid]::NewGuid()) -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter $testCertificateNotAfter
+    if ([Math]::Abs(($cert.NotAfter - $testCertificateNotAfter).TotalMinutes) -gt 1) {
+        throw 'Development certificate validity does not match the ten-year policy'
+    }
+    Write-Host ("Development-only certificate expires: " + $cert.NotAfter.ToString('o'))
     $thumb = $cert.Thumbprint
     Export-Certificate -Cert $cert -FilePath "$OutputDir/SameRoomVoice-TEST.cer" | Out-Null
     function Sign-File([string]$File) {

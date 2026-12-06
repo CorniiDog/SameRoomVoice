@@ -44,4 +44,4 @@ The helper refuses to act while SameRoomVoice.exe is running in any session. It 
 
 References: Microsoft SetupAPI/NewDev documentation; Inno Setup event functions and registry/task documentation.
 
-Development-only package and isolated VM procedure: see `DEV-TESTING.md`. The build generates a test certificate and signed payload; no BCD or security settings are changed by SRV. Release signing remains separate.
+Development-only package and isolated VM procedure: see `DEV-TESTING.md`. The build generates a ten-year, nonexportable self-signed development certificate and signed payload, then destroys its private key; no BCD or security settings are changed by SRV. Release signing remains separate.

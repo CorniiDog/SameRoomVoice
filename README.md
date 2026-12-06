@@ -1,6 +1,6 @@
 # SameRoomVoice 0.1.0 — engineering prototype
 
-Hostless C++20/Qt6 cooperative microphone isolation for trusted LAN rooms. The app exchanges encrypted PCM references, applies a conservative NLMS filter with optional experimental GCC-PHAT delay tracking, and routes processed audio to its own native Windows virtual microphone. No VB-CABLE dependency.
+Hostless C++20/Qt6 cooperative microphone isolation for trusted LAN rooms. The app exchanges encrypted PCM references, applies a conservative NLMS filter with optional experimental GCC-PHAT delay tracking, and routes processed audio to its own native Windows virtual microphone. The product owns its native virtual audio endpoints and does not install, discover, or route through any third-party virtual cable.
 
 ## Native Windows testing without a driver
 
@@ -8,7 +8,7 @@ Download `SameRoomVoice-driverless-diagnostics` from the latest successful main 
 
 ## Development testing (kernel driver only)
 
-**Experimental kernel driver. Use only an isolated snapshot-backed Windows 11 x64 test VM.** The WDK build and INF validation have passed. Actual native installation, endpoint streaming, default switching and audio quality remain unverified. Download the separately marked `SameRoomVoice-DEV-TEST-VM-only` artifact only after a successful full workflow. Follow [the VM test-signing and installation guide](packaging/windows/DEV-TESTING.md). The ordinary desktop ZIP is not a complete installation.
+**Experimental kernel driver. Use only an isolated snapshot-backed Windows 11 x64 test VM.** The WDK build and INF validation have passed. Actual native installation, endpoint streaming, default switching and audio quality remain unverified. Download the separately marked `SameRoomVoice-DEV-TEST-VM-only` artifact only after a successful full workflow. Each development package uses a fresh ten-year self-signed test certificate; the private key is deleted after packaging. This does not authorize kernel loading under normal Secure Boot, and the GitHub artifact still expires after seven days. Follow [the VM test-signing and installation guide](packaging/windows/DEV-TESTING.md). The ordinary desktop ZIP is not a complete installation.
 
 1. Install the test-signed native package in the disposable VM according to the guide.
 2. Launch SRV and select the physical microphone. The app verifies its own paired endpoints and changes the recording defaults after audio opens. Windows Sound settings are the fallback; Discord/OBS can select a specific device.
