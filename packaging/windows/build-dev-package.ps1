@@ -65,6 +65,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Inf2Cat signability validation failed' }
     Sign-File "$stage/driver/SameRoomVoiceAudio.cat"
     Sign-File "$stage/app/SameRoomVoice.exe"
+    Sign-File "$stage/app/srv_native_audio_probe.exe"
     Sign-File "$stage/srv_driver_setup.exe"
     Copy-Item $UpstreamLicense "$stage/app/Microsoft-MS-PL-LICENSE.txt"
     $signCommand = '/Ssrvtest=$q' + $signTool + '$q sign /fd SHA256 /sha1 ' + $thumb + ' $f'

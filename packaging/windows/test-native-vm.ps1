@@ -1,4 +1,4 @@
-param([switch]$ConfirmDisposableVM)
+param([switch]$ConfirmDisposableVM, [switch]$VerifyAudio)
 $ErrorActionPreference = 'Stop'
 if (!$ConfirmDisposableVM) { throw 'Run only in an isolated snapshot-backed test VM.' }
 $setup = Get-ChildItem $PSScriptRoot -Filter 'SameRoomVoice-DEV-TEST-VM-Setup-*.exe'
@@ -30,10 +30,24 @@ if (!(Test-Path $key)) { throw 'Uninstall registration missing' }
 if ((Get-ItemProperty $runKey -Name SameRoomVoice).SameRoomVoice -notlike '*--startup') { throw 'Startup registration missing' }
 Run-Installer $setup.FullName "$logs/repair.log" @('/SP-','/TASKS=autostart')
 if (@(OwnedDevices).Count -ne 1) { throw 'Repair changed owned device count' }
+if ($VerifyAudio) {
+    $probe = Join-Path $appDir 'srv_native_audio_probe.exe'
+    $probeSig = Get-AuthenticodeSignature -LiteralPath $probe
+    if ($probeSig.Status -ne 'Valid' -or $probeSig.SignerCertificate.Thumbprint -ne $certificate.Thumbprint) {
+        throw 'Native audio probe signature mismatch'
+    }
+    $p = Start-Process $probe -WorkingDirectory $appDir -RedirectStandardOutput "$logs/audio.stdout.log" -RedirectStandardError "$logs/audio.stderr.log" -PassThru
+    if (!$p.WaitForExit(90000)) { $p.Kill(); throw 'Native audio probe timed out' }
+    $p.Refresh()
+    Get-Content "$logs/audio.stdout.log" | Write-Host
+    Get-Content "$logs/audio.stderr.log" | Write-Host
+    if ($p.ExitCode -ne 0) { throw "Native audio probe failed: $($p.ExitCode)" }
+}
 $uninstaller = Get-ChildItem $appDir -Filter 'unins*.exe' | Select-Object -First 1
 if ((Get-AuthenticodeSignature $uninstaller.FullName).Status -ne 'Valid') { throw 'Uninstaller signature invalid' }
 Run-Installer $uninstaller.FullName "$logs/uninstall.log" @()
 if (@(OwnedDevices).Count -ne 0) { throw 'Device remains; check reboot requirement' }
 if ((Test-Path $key) -or (Test-Path "$appDir/SameRoomVoice.exe")) { throw 'Product remains after uninstall' }
 if (Get-ItemProperty $runKey -Name SameRoomVoice -ErrorAction SilentlyContinue) { throw 'Startup entry remains' }
-Write-Host 'PASS: native clean install, same-package repair, uninstall. Audio/default-role testing remains separate.'
+Write-Host 'PASS: native clean install, same-package repair, uninstall.'
+if ($VerifyAudio) { Write-Host 'PASS: actual native PCM round trip. Default-role and physical-mic testing remain separate.' }

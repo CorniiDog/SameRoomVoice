@@ -1,0 +1,159 @@
+// A real installed-driver transport probe, not a CTest fixture.
+// Opens only verified SRV endpoints; never opens speakers or a physical microphone.
+#include "platform/windows/NativeEndpoints.hpp"
+#include <QCoreApplication>
+#include <QAudioSource>
+#include <QAudioSink>
+#include <QAudioFormat>
+#include <QIODevice>
+#include <QElapsedTimer>
+#include <QThread>
+#include <QtEndian>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+constexpr int rate=48000, channels=2, bytesPerFrame=8, frames=rate*5;
+void check(bool ok,const char* message) { if(!ok) throw std::runtime_error(message); }
+void pump() { QCoreApplication::processEvents(); QThread::msleep(2); }
+QAudioFormat format() {
+    QAudioFormat f;
+    f.setSampleRate(rate); f.setChannelCount(channels); f.setSampleFormat(QAudioFormat::Int32);
+    return f;
+}
+struct Signal {
+    QByteArray bytes;
+    std::vector<double> left,right;
+    Signal():bytes(frames*bytesPerFrame,0),left(frames),right(frames) {
+        std::uint32_t state=0x6ac21e53;
+        double a=0,b=0;
+        auto next=[&] {
+            state^=state<<13; state^=state>>17; state^=state<<5;
+            return static_cast<double>(state)/2147483648.0-1.0;
+        };
+        for(int i=0;i<frames;++i) {
+            // Band-limited deterministic noise, distinct left/right sequences.
+            a=.97*a+.03*next(); b=.97*b+.03*next();
+            left[i]=a*.8; right[i]=b*.8;
+            qToLittleEndian<qint32>(static_cast<qint32>(left[i]*2147483647.0),
+                reinterpret_cast<uchar*>(bytes.data())+i*8);
+            qToLittleEndian<qint32>(static_cast<qint32>(right[i]*2147483647.0),
+                reinterpret_cast<uchar*>(bytes.data())+i*8+4);
+        }
+    }
+};
+struct Match { int offset=-1; double correlation=-1, gain=0; };
+Match match(const std::vector<double>& expected,const std::vector<double>& got,
+            int sourceStart,int lower,int upper) {
+    constexpr int span=rate/5, decimation=12;
+    lower=std::max(0,lower);
+    upper=std::min(upper,static_cast<int>(got.size())-span);
+    Match best;
+    auto evaluate=[&](int pos) {
+        double aa=0,bb=0,ab=0;
+        for(int j=0;j<span;j+=decimation) {
+            const double a=expected[sourceStart+j],b=got[pos+j];
+            aa+=a*a; bb+=b*b; ab+=a*b;
+        }
+        const auto corr=aa>0 && bb>1e-12 ? ab/std::sqrt(aa*bb) : -1.;
+        if(corr>best.correlation) best={pos,corr,std::sqrt(bb/aa)};
+    };
+    for(int pos=lower;pos<=upper;pos+=8) evaluate(pos);
+    if(best.offset>=0) {
+        const auto center=best.offset;
+        for(int pos=std::max(lower,center-8);pos<=std::min(upper,center+8);++pos)
+            evaluate(pos);
+    }
+    return best;
+}
+void verify(const std::vector<double>& expected,const std::vector<double>& got,const char* channel) {
+    int last=-1;
+    for(int second=1;second<=3;++second) {
+        const int start=second*rate;
+        const auto m=match(expected,got,start,last<0?0:last+rate-rate/5,
+            last<0?static_cast<int>(got.size()):last+rate+rate/5);
+        std::cout<<channel<<" source second "<<second<<": match frame "<<m.offset
+                 <<", correlation "<<m.correlation<<", RMS ratio "<<m.gain<<std::endl;
+        check(m.offset>=0 && m.correlation>=.90 && m.gain>=.70 && m.gain<=1.30,
+              "PCM round trip correlation or amplitude failure");
+        if(last>=0) check(std::abs(m.offset-last-rate)<=rate/50,
+                         "excessive sample discontinuity between matched windows");
+        last=m.offset;
+    }
+}
+}
+int main(int argc,char** argv) {
+    QCoreApplication app(argc,argv);
+    try {
+        srv::NativeEndpoints endpoints;
+        QElapsedTimer wait; wait.start();
+        do {
+            endpoints=srv::findNativeEndpoints();
+            if(endpoints.available()) break;
+            pump();
+        } while(wait.elapsed()<30000);
+        check(endpoints.available(),"exactly one verified SRV capture/render pair required");
+        std::cout<<"Verified render: "<<endpoints.render.description().toStdString()
+                 <<"\nVerified capture: "<<endpoints.capture.description().toStdString()<<std::endl;
+        auto fmt=format();
+        check(endpoints.render.isFormatSupported(fmt) && endpoints.capture.isFormatSupported(fmt),
+              "native endpoints must support 48 kHz stereo PCM32");
+        Signal signal;
+        QAudioSource source(endpoints.capture,fmt);
+        QAudioSink sink(endpoints.render,fmt);
+        source.setBufferSize(rate*bytesPerFrame/10);
+        sink.setBufferSize(rate*bytesPerFrame/25);
+        auto* in=source.start();
+        check(in && source.error()==QAudio::NoError,"capture start failed");
+        QByteArray captured;
+        auto read=[&] {
+            captured+=in->readAll();
+            check(captured.size()<=rate*bytesPerFrame*12,"capture buffer exceeded test bound");
+            check(source.error()==QAudio::NoError && source.state()!=QAudio::StoppedState,
+                  "capture stopped");
+        };
+        wait.restart();
+        while(wait.elapsed()<150){pump();read();}
+        auto* out=sink.start();
+        check(out && sink.error()==QAudio::NoError,"render start failed");
+        qint64 written=0;
+        qint64 finishedAt=-1;
+        wait.restart();
+        while(wait.elapsed()<10000) {
+            pump(); read();
+            if(written<signal.bytes.size()) {
+                const qint64 n=std::min<qint64>({sink.bytesFree(),signal.bytes.size()-written,
+                                                rate*bytesPerFrame/100});
+                if(n>0) {
+                    const auto count=out->write(signal.bytes.constData()+written,n);
+                    check(count>=0,"render write failed");
+                    written+=count;
+                }
+                check(sink.error()==QAudio::NoError && sink.state()!=QAudio::StoppedState,
+                      "render stopped");
+            } else {
+                if(finishedAt<0) finishedAt=wait.elapsed();
+                if(wait.elapsed()-finishedAt>400) break;
+            }
+        }
+        sink.stop(); source.stop();
+        check(written==signal.bytes.size(),"timed out sending PCM");
+        check(captured.size()%bytesPerFrame==0 && captured.size()>=rate*bytesPerFrame*4,
+              "insufficient or misaligned capture");
+        std::vector<double> left,right;
+        for(qsizetype i=0;i<captured.size();i+=bytesPerFrame) {
+            const auto* p=reinterpret_cast<const uchar*>(captured.constData()+i);
+            left.push_back(qFromLittleEndian<qint32>(p)/2147483648.0);
+            right.push_back(qFromLittleEndian<qint32>(p+4)/2147483648.0);
+        }
+        verify(signal.left,left,"left"); verify(signal.right,right,"right");
+        std::cout<<"PASS: installed SRV render-to-capture stereo PCM32 round trip\n";
+        return 0;
+    } catch(const std::exception& error) {
+        std::cerr<<"FAIL: "<<error.what()<<std::endl; return 1;
+    }
+}

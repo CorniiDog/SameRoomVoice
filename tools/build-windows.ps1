@@ -14,6 +14,7 @@ CheckExit
 New-Item -ItemType Directory -Force dist | Out-Null
 Copy-Item build/Release/SameRoomVoice.exe dist/
 Copy-Item build/Release/srv_wav.exe dist/
+Copy-Item build/Release/srv_native_audio_probe.exe dist/
 Get-ChildItem build/Release/*.dll | Copy-Item -Destination dist/ -Force
 & "$QtDir/bin/windeployqt.exe" --release --compiler-runtime dist/SameRoomVoice.exe
 CheckExit
