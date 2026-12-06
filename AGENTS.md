@@ -272,7 +272,8 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
   - [x] Portable delay tracker and signed cubic fractional interpolation; isolated regression tests passed (PR #2).
   - [x] Streaming adapter deterministic GCC C++20 regression passed for positive/negative delays, neighbor lookahead and gap invalidation; source blobs verified against tested files.
   - [ ] Improve streaming speech quality before enabling alignment by default. The 24 s eSpeak fixture regressed from 11.34 to 3.08 dB peer-only error reduction and from 10.51 to -3.99 dB overlap. Preserve default NLMS frame path; expose experimental A/B toggle. Validate real independent clocks and two-PC audio.
-- [ ] Estimate independent microphone sampling-rate offsets; implement asynchronous resampling with drift regression tests.
+- [ ] Estimate independent microphone sampling-rate offsets; implement asynchronous resampling with drift regression tests (elevated to P0 for functional audio isolation).
+  - [ ] Portable delivered-sample/monotonic regression, authenticated optional clock observations, bounded continuous-phase per-peer resampling and A/B control implemented; CI and real microphone validation pending. Do not enable by default until measured cancellation improves. Hardware timestamps, stronger rate confidence and acoustic alignment remain separate work.
 - [ ] Add modular ISynchronizer, IVoiceActivityDetector, IReferenceSelector and IPostProcessor contracts as implementations require them.
 - [ ] Implement robust double-talk/local-speaker protection, adaptation freeze/recovery and foreground/background or equivalent safe filter recalibration.
 - [ ] Avoid filter resets on brief packet gaps; smoothly crossfade reference changes and bypass transitions.

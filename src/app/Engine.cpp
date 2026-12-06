@@ -2,6 +2,7 @@
 #include "protocol/RoomCipher.hpp"
 #include "network/ReferenceTimeline.hpp"
 #include "dsp/algorithms/synchronization/ReferenceSynchronizer.hpp"
+#include "dsp/algorithms/synchronization/DriftResampler.hpp"
 #include "platform/windows/NativeEndpoints.hpp"
 #include "audio/PcmConversion.hpp"
 #include "audio/ComparisonWav.hpp"
@@ -26,6 +27,11 @@
 namespace srv {
 namespace {using namespace std::chrono_literals;
 std::int64_t nowUs(){return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
+// Source-local monotonic observations are independent of wall-clock changes.
+std::int64_t steadyUs() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 QAudioFormat inputFormatFor(const QAudioDevice& device) {
     QAudioFormat format;
     format.setSampleRate(sampleRate);
@@ -57,6 +63,7 @@ class AudioWorker final : public QObject {
     QByteArray pending, writePending;
     QAudioFormat inFmt, outFmt;
     std::int64_t nextTime = 0;
+    std::uint64_t clockStream = 0, sampleIndex = 0;
     bool diagnosticMode = false;
     std::unique_ptr<QSaveFile> recording;
     unsigned recordedBlocks = 0;
@@ -185,10 +192,22 @@ public:
         }
         const auto estimated = nowUs() - static_cast<std::int64_t>(pending.size() / stride)
             * 1000000 / sampleRate;
-        if (!nextTime || std::llabs(nextTime - estimated) > 100000) nextTime = estimated;
+        // Keep the legacy nominal grid unchanged between discontinuities.
+        // Observe the number of delivered sample frames against monotonic time
+        // separately; network arrival jitter cannot affect these observations.
+        if (!nextTime || std::llabs(nextTime - estimated) > 100000) {
+            nextTime = estimated;
+            ++clockStream;
+            sampleIndex = 0;
+        }
+        auto observed = steadyUs() - static_cast<std::int64_t>(pending.size() / stride)
+            * 1000000 / sampleRate;
         while (pending.size() >= bytes) {
             TimedFrame frame;
             frame.timeUs = nextTime;
+            frame.clock = {clockStream, sampleIndex, observed, nextTime};
+            sampleIndex += blockSize;
+            observed += 10000;
             nextTime += 10000;
             const auto* p = reinterpret_cast<const uchar*>(pending.constData());
             for (int i = 0; i < blockSize; ++i) {
@@ -256,10 +275,76 @@ public:
  void join(){closeSocket();socket=new QUdpSocket(this);if(!socket->bind(QHostAddress::AnyIPv4,port,QUdpSocket::ShareAddress|QUdpSocket::ReuseAddressHint)||!socket->joinMulticastGroup(group)){closeSocket();emit owner->notice("Multicast unavailable; retrying. Check LAN and firewall.");return;}socket->setSocketOption(QAbstractSocket::MulticastTtlOption,1);socket->setSocketOption(QAbstractSocket::MulticastLoopbackOption,1);connect(socket,&QUdpSocket::readyRead,this,[this]{read();});s.joined=true;nextHeartbeat=0;}
  void send(std::span<const std::uint8_t> payload){if(!socket||!cipher)return;if(sequence==std::numeric_limits<std::uint32_t>::max()){session=randomSession();sequence=0;}auto b=cipher->seal(session,sequence++,currentEpoch(),payload);socket->writeDatagram(reinterpret_cast<const char*>(b.data()),b.size(),group,port);}
  void tick(){if(!requested)return;try{const auto now=nowUs();if(!s.joined&&now>=nextRetry){nextRetry=now+2000000;join();}TimedFrame f;if(!s.joined){while(s.transmit.pop(f)){}return;}if(now>=nextHeartbeat){const std::array<std::uint8_t,1> hb{1};send(hb);nextHeartbeat=now+1000000+static_cast<int>(session%50000);}
-  while(s.transmit.pop(f)){if(!s.audioReady||now-f.timeUs>200000)continue;std::array<std::uint8_t,1+8+blockSize*2> p{};p[0]=2;qToBigEndian<quint64>(static_cast<quint64>(f.timeUs),p.data()+1);for(int i=0;i<blockSize;i++)qToLittleEndian<qint16>(pcm(f.samples[i]),p.data()+9+i*2);send(p);}
+  while (s.transmit.pop(f)) {
+      if (!s.audioReady || now-f.timeUs > 200000) continue;
+      std::array<std::uint8_t, 1+8+blockSize*2> audio{};
+      audio[0] = 2;
+      qToBigEndian<quint64>(static_cast<quint64>(f.timeUs), audio.data()+1);
+      for (int i=0; i<blockSize; ++i)
+          qToLittleEndian<qint16>(pcm(f.samples[i]), audio.data()+9+i*2);
+      send(audio);
+      // Optional SRV1 extension: legacy clients ignore type 3 and still
+      // receive exactly the same type 2 microphone stream.
+      if (CaptureClock::valid(f.clock) &&
+          f.clock.sampleIndex % CaptureClock::observationSamples == 0) {
+          std::array<std::uint8_t, 33> metadata{};
+          metadata[0] = 3;
+          qToBigEndian<quint64>(static_cast<quint64>(f.clock.nominalUs), metadata.data()+1);
+          qToBigEndian<quint64>(f.clock.stream, metadata.data()+9);
+          qToBigEndian<quint64>(f.clock.sampleIndex, metadata.data()+17);
+          qToBigEndian<quint64>(static_cast<quint64>(f.clock.observedUs), metadata.data()+25);
+          send(metadata);
+      }
+  }
   int count=0;for(auto it=seen.begin();it!=seen.end();){if(now-it->second.last>180000000)it=seen.erase(it);else{if(now-it->second.last<5000000)++count;++it;}}s.peers=count;
  }catch(const std::exception& e){emit owner->notice(QString::fromUtf8(e.what()));closeSocket();nextRetry=nowUs()+2000000;}}
- void read(){try{while(socket&&socket->hasPendingDatagrams()){auto d=socket->receiveDatagram(1200).data();Packet p;const auto raw=std::span(reinterpret_cast<const std::uint8_t*>(d.constData()),static_cast<std::size_t>(d.size()));if(!cipher->open(raw,currentEpoch(),p)){++s.invalid;continue;}if(p.session==session)continue;if(p.payload.size()!=1&&p.payload.size()!=1+8+blockSize*2)continue;if((p.payload[0]==1&&p.payload.size()!=1)||(p.payload[0]==2&&p.payload.size()!=1+8+blockSize*2)||(p.payload[0]!=1&&p.payload[0]!=2))continue;if(!seen.contains(p.session)&&seen.size()>=1024)continue;auto& peer=seen[p.session];if(!peer.replay.accept(p.sequence))continue;peer.last=nowUs();if(p.payload[0]==2){TimedFrame f;f.session=p.session;f.sequence=p.sequence;const auto stamp=qFromBigEndian<quint64>(p.payload.data()+1);if(stamp>static_cast<quint64>(peer.last+2000000)||stamp<static_cast<quint64>(peer.last-2000000)){++s.invalid;continue;}f.timeUs=static_cast<std::int64_t>(stamp);for(int i=0;i<blockSize;i++)f.samples[i]=qFromLittleEndian<qint16>(p.payload.data()+9+i*2)/32768.f;if(!s.receive.push(f))++s.dropped;}}}catch(const std::exception& e){emit owner->notice(QString::fromUtf8(e.what()));}}
+ void read() {
+     try {
+         while (socket && socket->hasPendingDatagrams()) {
+             auto datagram = socket->receiveDatagram(1200).data();
+             Packet packet;
+             const auto raw = std::span(reinterpret_cast<const std::uint8_t*>(datagram.constData()),
+                                        static_cast<std::size_t>(datagram.size()));
+             if (!cipher->open(raw, currentEpoch(), packet)) { ++s.invalid; continue; }
+             if (packet.session == session || packet.payload.empty()) continue;
+             const auto type = packet.payload[0];
+             if (!((type == 1 && packet.payload.size() == 1) ||
+                   (type == 2 && packet.payload.size() == 1+8+blockSize*2) ||
+                   (type == 3 && packet.payload.size() == 33))) continue;
+             if (!seen.contains(packet.session) && seen.size() >= 1024) continue;
+             auto& peer = seen[packet.session];
+             if (!peer.replay.accept(packet.sequence)) continue;
+             peer.last = nowUs();
+             if (type == 1) continue;
+
+             TimedFrame frame;
+             frame.session = packet.session;
+             frame.sequence = packet.sequence;
+             const auto* bytes = packet.payload.data();
+             const auto stamp = qFromBigEndian<quint64>(bytes+1);
+             if (stamp > static_cast<quint64>(peer.last+2000000) ||
+                 stamp < static_cast<quint64>(peer.last-2000000)) { ++s.invalid; continue; }
+             frame.timeUs = static_cast<std::int64_t>(stamp);
+             if (type == 2) {
+                 for (int i=0; i<blockSize; ++i)
+                     frame.samples[i] = qFromLittleEndian<qint16>(bytes+9+i*2)/32768.f;
+             } else {
+                 const auto observed = qFromBigEndian<quint64>(bytes+25);
+                 if (observed > static_cast<quint64>(std::numeric_limits<std::int64_t>::max())) {
+                     ++s.invalid; continue;
+                 }
+                 frame.clock = {qFromBigEndian<quint64>(bytes+9),
+                                qFromBigEndian<quint64>(bytes+17),
+                                static_cast<std::int64_t>(observed), frame.timeUs};
+                 if (!CaptureClock::valid(frame.clock)) { ++s.invalid; continue; }
+                 frame.clockOnly = true;
+             }
+             if (!s.receive.push(frame)) ++s.dropped;
+         }
+     } catch (const std::exception& error) {
+         emit owner->notice(QString::fromUtf8(error.what()));
+     }
+ }
 };
 Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,this)),network_(new NetworkWorker(shared_,this)){
  audio_->moveToThread(&audioThread_);network_->moveToThread(&networkThread_);connect(&audioThread_,&QThread::finished,audio_,&QObject::deleteLater);connect(&networkThread_,&QThread::finished,network_,&QObject::deleteLater);audioThread_.start();networkThread_.start();
@@ -270,13 +355,21 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
         struct Peer {
             ReferenceTimeline timeline;
             ReferenceSynchronizer synchronizer;
-            std::chrono::steady_clock::time_point last;
+            CaptureClock clock;
+            DriftResampler resampler;
+            std::chrono::steady_clock::time_point last, lastClock{};
+            unsigned missingCorrectedBlocks = 0;
+            bool clockCoordinatesChanged = false;
+            std::uint32_t firstClockSequence = 0;
         };
         std::map<std::uint64_t, Peer> remote;
+        CaptureClock localClock;
+        std::chrono::steady_clock::time_point lastLocalClock{};
         unsigned generation = 0;
         bool previousReady = false;
         bool previousBypass = false;
         bool previousAlignment = false;
+        bool previousCorrection = false;
         std::int64_t lastLocalUs = 0;
 
         while (!stop.stop_requested()) {
@@ -286,20 +379,33 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
             const bool ready = shared_.audioReady.load();
             const bool bypass = shared_.bypass.load();
             const bool experimentalAlignment = shared_.experimentalAlignment.load();
+            const bool correction = shared_.clockCorrection.load() && !experimentalAlignment;
             if (currentGeneration != generation || ready != previousReady) {
                 generation = currentGeneration;
+                if (ready != previousReady) {
+                    localClock = CaptureClock{};
+                    lastLocalClock = {};
+                }
                 previousReady = ready;
+                shared_.correctedPeers = 0;
                 local.clear();
                 remote.clear();
                 filter->reset();
                 lastLocalUs = 0;
                 while (shared_.receive.pop(frame)) {}
             }
-            if (bypass != previousBypass || experimentalAlignment != previousAlignment) {
+            if (bypass != previousBypass || experimentalAlignment != previousAlignment ||
+                correction != previousCorrection) {
                 previousBypass = bypass;
                 previousAlignment = experimentalAlignment;
+                previousCorrection = correction;
                 filter->reset();
-                for (auto& [id, peer] : remote) peer.synchronizer.missing();
+                for (auto& [id, peer] : remote) {
+                    peer.synchronizer.missing();
+                    peer.resampler.stop();
+                    peer.missingCorrectedBlocks = 0;
+                }
+                shared_.correctedPeers = 0;
             }
 
             const auto steadyNow = std::chrono::steady_clock::now();
@@ -313,7 +419,24 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
                 if (!remote.contains(frame.session) && remote.size() >= 64) continue;
                 auto& peer = remote[frame.session];
                 peer.last = std::chrono::steady_clock::now();
+                if (frame.clockOnly) {
+                    const auto oldStream = peer.clock.stream();
+                    if (peer.clock.observe(frame.clock)) {
+                        peer.lastClock = peer.last;
+                        if (oldStream != peer.clock.stream()) {
+                            peer.clockCoordinatesChanged |= peer.resampler.active();
+                            peer.resampler.reset();
+                            peer.firstClockSequence = frame.sequence;
+                            peer.missingCorrectedBlocks = 0;
+                        }
+                    }
+                    continue;
+                }
                 peer.timeline.insert({frame.sequence, frame.timeUs, frame.samples});
+                std::uint64_t index = 0;
+                if (frame.sequence > peer.firstClockSequence &&
+                    peer.clock.sampleIndexAt(frame.timeUs, index))
+                    peer.resampler.insert(index, frame.samples);
             }
             while (shared_.capture.pop(frame)) {
                 work = true;
@@ -325,6 +448,11 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
                     filter->reset();
                 }
                 lastLocalUs = frame.timeUs;
+                if (frame.clock.stream != localClock.stream() ||
+                    frame.clock.sampleIndex % CaptureClock::observationSamples == 0) {
+                    if (localClock.observe(frame.clock))
+                        lastLocalClock = std::chrono::steady_clock::now();
+                }
                 if (shared_.joined && !shared_.transmit.push(frame)) ++shared_.dropped;
                 if (local.size() >= 16) {
                     local.clear();
@@ -335,8 +463,14 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
                 local.push_back(frame);
             }
 
-            // Fixed 40 ms local lookahead. Sample-level alignment cannot yet
-            // compensate for arbitrary wall-clock offsets or hardware drift.
+            const bool localClockReady = localClock.locked() &&
+                std::chrono::steady_clock::now() - lastLocalClock < 3s;
+            shared_.captureClockLocked = localClockReady;
+            shared_.captureRatePpm = localClockReady
+                ? static_cast<int>(std::lround((localClock.rateHz()/sampleRate-1)*1e6)) : 0;
+
+            // Fixed 40 ms lookahead remains. Rate correction is independent
+            // of acoustic delay and cannot fix arbitrary initial UTC offsets.
             while (!local.empty() && nowUs() - local.front().timeUs >= 40000) {
                 work = true;
                 const auto input = local.front();
@@ -346,27 +480,75 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
                     Peer* peer = nullptr;
                     ReferenceTimeline::Frame frame{};
                     float energy = 0.f;
+                    bool clockCorrected = false;
                 };
                 std::array<Candidate, 8> candidates{};
                 std::array<Samples, 8> aligned{};
                 std::array<Reference, 8> references{};
                 std::size_t count = 0;
                 bool coordinatesChanged = false;
+                unsigned corrected = 0;
                 for (auto& [id, peer] : remote) {
                     ReferenceTimeline::Frame candidate{};
-                    if (!peer.timeline.takeFrame(input.timeUs - 3000, candidate) ||
-                        count == candidates.size() || bypass || !shared_.joined) {
+                    // Drain the legacy timeline even while correcting rate,
+                    // so an eventual fallback never consumes old packets.
+                    const bool legacy = peer.timeline.takeFrame(input.timeUs - 3000, candidate);
+                    coordinatesChanged |= peer.clockCoordinatesChanged;
+                    peer.clockCoordinatesChanged = false;
+                    if (count == candidates.size() || bypass || !shared_.joined) {
+                        coordinatesChanged |= peer.synchronizer.missing();
+                        coordinatesChanged |= peer.resampler.active();
+                        peer.resampler.stop();
+                        continue;
+                    }
+
+                    const double ratio = peer.clock.rateHz()/localClock.rateHz();
+                    const bool canCorrect = correction && localClockReady && peer.clock.locked() &&
+                        std::chrono::steady_clock::now() - peer.lastClock < 3s &&
+                        DriftResampler::validRatio(ratio);
+                    if (canCorrect) {
+                        if (!peer.resampler.active() && legacy) {
+                            std::uint64_t index = 0;
+                            if (peer.clock.sampleIndexAt(candidate.timeUs, index) &&
+                                peer.resampler.start(index, ratio)) {
+                                coordinatesChanged = true;
+                                peer.missingCorrectedBlocks = 0;
+                            }
+                        }
+                        if (peer.resampler.active()) {
+                            Samples resampled{};
+                            if (peer.resampler.process(ratio, resampled)) {
+                                peer.missingCorrectedBlocks = 0;
+                                candidate.samples = resampled;
+                                candidates[count++] = {id, &peer, candidate,
+                                    ReferenceSynchronizer::meanSquare(resampled), true};
+                                ++corrected;
+                            } else if (++peer.missingCorrectedBlocks >= 10) {
+                                // Reacquire after a prolonged gap; never silently
+                                // substitute uncorrected audio mid-correction.
+                                peer.resampler.stop();
+                                coordinatesChanged = true;
+                            }
+                            continue;
+                        }
+                    }
+                    if (peer.resampler.active()) {
+                        peer.resampler.stop();
+                        coordinatesChanged = true;
+                    }
+                    if (!legacy) {
                         coordinatesChanged |= peer.synchronizer.missing();
                         continue;
                     }
                     candidates[count++] = {id, &peer, candidate,
-                        ReferenceSynchronizer::meanSquare(candidate.samples)};
+                        ReferenceSynchronizer::meanSquare(candidate.samples), false};
                 }
+                shared_.correctedPeers = corrected;
 
                 std::size_t usable = 0;
                 for (std::size_t i = 0; i < count; ++i) {
                     auto& candidate = candidates[i];
-                    if (!experimentalAlignment) {
+                    if (!experimentalAlignment || candidate.clockCorrected) {
                         aligned[usable] = candidate.frame.samples;
                         references[usable] = {candidate.id, &aligned[usable]};
                         ++usable;

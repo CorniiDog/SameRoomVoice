@@ -52,7 +52,7 @@ docs/             Architecture, protocol and verification evidence
 
 ## Limitations
 
-The fixed 40 ms scheduler exceeds the long-term 30 ms target alone. Frame-level wall-clock matching and bounded fractional correction do not yet solve independent clock drift. NLMS calibration remains conservative, and reference contamination may suppress the wanted speaker. At most 8 simultaneous filters and 64 buffered peers are selected by the current implementation. Hardware and LAN tests remain essential. Native driver runtime, driver-changing upgrade rollback, multi-user default restoration and production signing remain outstanding. See `AGENTS.md` for acceptance gates.
+The fixed 40 ms scheduler exceeds the long-term 30 ms target alone. Frame-level wall-clock matching and bounded fractional correction do not solve independent clock drift by themselves. An opt-in delivered-sample clock estimator and continuous-phase per-peer resampler are implemented; simulated regression and physical-room validation remain pending. It preserves legacy SRV1 audio interoperability and is independent of the experimental acoustic-delay toggle. NLMS calibration remains conservative, and reference contamination may suppress the wanted speaker. At most 8 simultaneous filters and 64 buffered peers are selected by the current implementation. Hardware and LAN tests remain essential. Native driver runtime, driver-changing upgrade rollback, multi-user default restoration and production signing remain outstanding. See `AGENTS.md` for acceptance gates.
 
 ### Artifact retention
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "dsp/VoiceFilter.hpp"
 #include "dsp/SpscQueue.hpp"
+#include "dsp/algorithms/synchronization/CaptureClock.hpp"
 #include <QObject>
 #include <QThread>
 #include <QAudioDevice>
@@ -9,7 +10,14 @@
 #include <memory>
 #include <thread>
 namespace srv {
-struct TimedFrame {std::uint64_t session=0; std::int64_t timeUs=0; Samples samples{}; std::uint32_t sequence=0;};
+struct TimedFrame {
+    std::uint64_t session = 0;
+    std::int64_t timeUs = 0;
+    Samples samples{};
+    std::uint32_t sequence = 0;
+    ClockObservation clock{};
+    bool clockOnly = false;
+};
 struct ProcessedFrame {
     std::int64_t timeUs = 0;
     Samples raw{}, cleaned{};
@@ -21,7 +29,10 @@ struct Shared {
  std::atomic<int> peers{0};
  std::atomic<unsigned> invalid{0}, dropped{0};
  std::atomic<unsigned> generation{0};
- std::atomic<bool> bypass{false}, experimentalAlignment{false};
+ std::atomic<bool> bypass{false}, experimentalAlignment{false}, clockCorrection{false};
+ std::atomic<unsigned> correctedPeers{0};
+ std::atomic<bool> captureClockLocked{false};
+ std::atomic<int> captureRatePpm{0};
 };
 class AudioWorker; class NetworkWorker;
 class Engine final: public QObject {
@@ -37,6 +48,10 @@ public:
  void connectRoom(QString code); void disconnectRoom();
  void setBypass(bool value){shared_.bypass.store(value);}
  void setExperimentalAlignment(bool enabled){shared_.experimentalAlignment.store(enabled);}
+ void setClockCorrection(bool enabled){shared_.clockCorrection.store(enabled);}
+ unsigned correctedPeers() const { return shared_.correctedPeers.load(); }
+ bool captureClockLocked() const { return shared_.captureClockLocked.load(); }
+ int captureRatePpm() const { return shared_.captureRatePpm.load(); }
  bool joined() const{return shared_.joined.load();} bool audioReady()const{return shared_.audioReady.load();}
  int peers()const{return shared_.peers.load();} unsigned invalid()const{return shared_.invalid.load();} unsigned dropped()const{return shared_.dropped.load();}
 signals:

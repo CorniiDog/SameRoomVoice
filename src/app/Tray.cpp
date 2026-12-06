@@ -25,6 +25,16 @@ Tray::Tray(bool startInTray, bool diagnostics, QObject* parent):QObject(parent),
  auto* experimentalAlignment = new QCheckBox("Experimental delay alignment (A/B test)");
  experimentalAlignment->setToolTip("Off by default: synthetic overlap regression. Enable only for controlled comparison.");
  v->addWidget(experimentalAlignment);
+ auto* clockCorrection = new QCheckBox("Experimental microphone clock correction (A/B test)");
+ clockCorrection->setToolTip("Estimates independent delivered-sample rates over 20-60 seconds. Test separately from acoustic delay alignment.");
+ v->addWidget(clockCorrection);
+ QObject::connect(clockCorrection, &QCheckBox::toggled, this, [this,experimentalAlignment](bool enabled) {
+     if (enabled) experimentalAlignment->setChecked(false);
+     engine_.setClockCorrection(enabled);
+ });
+ QObject::connect(experimentalAlignment, &QCheckBox::toggled, this, [clockCorrection](bool enabled) {
+     if (enabled) clockCorrection->setChecked(false);
+ });
  QObject::connect(experimentalAlignment,&QCheckBox::toggled,this,[this](bool enabled){engine_.setExperimentalAlignment(enabled);});
  if (diagnostics_) {
      auto* explanation = new QLabel("Diagnostics: no virtual microphone, no playback, no Windows default changes. With consent, record raw (left) and filtered (right) audio for up to 60 seconds.");
@@ -64,7 +74,12 @@ void Tray::showPanel(){panel_.adjustSize();auto* screen=QGuiApplication::screenA
 void Tray::persistRoom(){if (diagnostics_) return; auto blob=protectSecret(room_->text());if(!blob.isEmpty())settings_.setValue("secret",blob);else settings_.remove("secret");}
 void Tray::toggle(){notice_.clear();if(requested_){requested_=false;engine_.disconnectRoom();}else{try{RoomCipher validation(room_->text().toStdString());}catch(const std::exception& e){notice_=QString::fromUtf8(e.what());refresh();return;}requested_=true;persistRoom();engine_.connectRoom(room_->text());}refresh();}
 void Tray::refresh(){checkAudioFailure();connect_->setText(requested_?"Disconnect":"Connect");room_->setEnabled(!requested_);generate_->setEnabled(!requested_);bool joined=engine_.joined();int peers=engine_.peers();status_->setText(joined?QString("Connected · Encrypted · %1 peer(s)").arg(peers):requested_?"Connecting / retrying…":"Disconnected");QString warning=notice_;if(joined&&peers==0)warning+="\nNo peers detected. Listening automatically.";if(engine_.invalid())warning+="\nSome packets could not authenticate or synchronize; verify room code and system clock if peers are missing.";if(engine_.dropped())warning+=QString("\nDropped audio blocks: %1").arg(engine_.dropped());warning_->setText(warning.trimmed());if (diagnostics_) {
-    audioStatus_->setText(engine_.audioReady() ? "Diagnostic capture and DSP active; no playback." : "Diagnostic audio not configured.");
+    audioStatus_->setText(engine_.audioReady()
+        ? QString("Diagnostic capture and DSP active; no playback.\nClock estimate: %1 | corrected peers: %2")
+            .arg(engine_.captureClockLocked() ? QString("%1 ppm").arg(engine_.captureRatePpm())
+                                              : QString("acquiring / uncertain"))
+            .arg(engine_.correctedPeers())
+        : QString("Diagnostic audio not configured."));
     comparison_->setEnabled(!comparisonPending_ && (recording_ || engine_.audioReady()));
     setup_->setEnabled(!recording_ && !comparisonPending_);
 } else {
