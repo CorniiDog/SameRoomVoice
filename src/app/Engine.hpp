@@ -45,7 +45,7 @@ class Engine final: public QObject {
  AudioWorker* audio_; NetworkWorker* network_; std::jthread dsp_;
 public:
  explicit Engine(QObject* parent=nullptr); ~Engine() override;
- quint64 configureAudio(QAudioDevice input,QAudioDevice output, bool diagnostics = false);
+ quint64 configureAudio(QAudioDevice input,QAudioDevice output, bool diagnostics = false, bool vbCable = false);
  void startComparison(QString path);
  void stopComparison();
  void connectRoom(QString code); void disconnectRoom();

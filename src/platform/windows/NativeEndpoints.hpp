@@ -14,6 +14,9 @@ struct NativeEndpoints {
 };
 
 NativeEndpoints findNativeEndpoints();
+// Optional independently installed base VB-CABLE. Never select arbitrary speakers.
+NativeEndpoints findVbCableEndpoints();
+bool isVbCableRenderEndpoint(const QByteArray& endpointId);
 bool isOwnedEndpoint(const QByteArray& endpointId);
 bool isExternalCaptureEndpoint(const QByteArray& endpointId);
 bool isNativeRenderEndpoint(const QByteArray& endpointId);

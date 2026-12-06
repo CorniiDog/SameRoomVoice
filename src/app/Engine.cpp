@@ -18,6 +18,7 @@
 #include <QNetworkInterface>
 #include <QtEndian>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <deque>
 #include <map>
@@ -49,6 +50,18 @@ QAudioFormat nativeOutputFormatFor(const QAudioDevice& device) {
     format.setChannelCount(2);
     format.setSampleFormat(QAudioFormat::Int32);
     return device.isFormatSupported(format) ? format : QAudioFormat{};
+}
+QAudioFormat cableOutputFormatFor(const QAudioDevice& device) {
+    QAudioFormat format;
+    format.setSampleRate(sampleRate);
+    for (auto sampleFormat : {QAudioFormat::Int32, QAudioFormat::Float, QAudioFormat::Int16}) {
+        format.setSampleFormat(sampleFormat);
+        for (int channels : {2, 1}) {
+            format.setChannelCount(channels);
+            if (device.isFormatSupported(format)) return format;
+        }
+    }
+    return {};
 }
 std::int16_t pcm(float x){return static_cast<std::int16_t>(std::lrint(std::clamp(x,-1.f,.999969f)*32768.f));}
 }
@@ -133,18 +146,20 @@ public:
         ++s.generation;
     }
 
-    void start(QAudioDevice input, QAudioDevice output, bool diagnostics) {
+    void start(QAudioDevice input, QAudioDevice output, bool diagnostics, bool vbCable) {
         stop();
         diagnosticMode = diagnostics;
         if (input.isNull() || !isExternalCaptureEndpoint(input.id()) ||
-            (!diagnostics && (output.isNull() || !isNativeRenderEndpoint(output.id())))) {
-            emit owner->notice("Microphone or native endpoint could not be verified.");
+            (!diagnostics && (output.isNull() ||
+                !(vbCable ? isVbCableRenderEndpoint(output.id()) : isNativeRenderEndpoint(output.id()))))) {
+            emit owner->notice("Microphone or selected virtual render endpoint could not be verified.");
             return;
         }
         inFmt = inputFormatFor(input);
-        outFmt = diagnostics ? QAudioFormat{} : nativeOutputFormatFor(output);
+        outFmt = diagnostics ? QAudioFormat{} :
+            (vbCable ? cableOutputFormatFor(output) : nativeOutputFormatFor(output));
         if (!inFmt.isValid() || (!diagnostics && !outFmt.isValid())) {
-            emit owner->notice("48 kHz microphone input and, in native mode, stereo PCM32 output are required.");
+            emit owner->notice("48 kHz microphone input and a supported 48 kHz virtual output format are required.");
             return;
         }
         source = new QAudioSource(input, inFmt, this);
@@ -250,9 +265,23 @@ public:
             QByteArray bytes(blockSize * outFmt.bytesPerFrame(), char(0));
             auto* p = reinterpret_cast<uchar*>(bytes.data());
             for (int i = 0; i < blockSize; ++i)
-                for (int c = 0; c < outFmt.channelCount(); ++c)
-                    qToLittleEndian<qint32>(floatToPcm32(frame.cleaned[i]),
-                        p + i * outFmt.bytesPerFrame() + 4 * c);
+                for (int c = 0; c < outFmt.channelCount(); ++c) {
+                    auto* dest = p + i * outFmt.bytesPerFrame() + c * outFmt.bytesPerSample();
+                    const float value = frame.cleaned[i];
+                    const float safe = std::isfinite(value) ? std::clamp(value, -1.f, 1.f) : 0.f;
+                    switch (outFmt.sampleFormat()) {
+                    case QAudioFormat::Int32:
+                        qToLittleEndian<qint32>(floatToPcm32(value), dest);
+                        break;
+                    case QAudioFormat::Float:
+                        qToLittleEndian<quint32>(std::bit_cast<quint32>(safe), dest);
+                        break;
+                    case QAudioFormat::Int16:
+                        qToLittleEndian<qint16>(pcm(safe), dest);
+                        break;
+                    default: break;
+                    }
+                }
             writePending += bytes;
         }
         if (out && !writePending.isEmpty()) {
@@ -800,10 +829,10 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
     });
 }
 Engine::~Engine(){QMetaObject::invokeMethod(network_,[this]{network_->stop();},Qt::BlockingQueuedConnection);QMetaObject::invokeMethod(audio_,[this]{audio_->stop();},Qt::BlockingQueuedConnection);dsp_.request_stop();dsp_.join();networkThread_.quit();audioThread_.quit();networkThread_.wait();audioThread_.wait();}
-quint64 Engine::configureAudio(QAudioDevice input, QAudioDevice output, bool diagnostics) {
+quint64 Engine::configureAudio(QAudioDevice input, QAudioDevice output, bool diagnostics, bool vbCable) {
     const auto request = ++nextAudioRequest_;
-    QMetaObject::invokeMethod(audio_, [this,input,output,request,diagnostics] {
-        audio_->start(input,output,diagnostics);
+    QMetaObject::invokeMethod(audio_, [this,input,output,request,diagnostics,vbCable] {
+        audio_->start(input,output,diagnostics,vbCable);
         emit audioConfigured(request,shared_.audioReady.load());
     },Qt::QueuedConnection);
     return request;

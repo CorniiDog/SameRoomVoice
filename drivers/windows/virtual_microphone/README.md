@@ -6,7 +6,7 @@ Status: portable PCM transport tested. Experimental WaveRT integration source is
 
 Implement a dedicated WDK/PortCls WaveRT software audio device using Microsoft's SysVAD or Simple Audio Sample as a reference. Pin and document the upstream revision and retain all applicable license notices before importing sample code. Do not distribute an unchanged sample driver; its capture path generates a tone rather than transporting application PCM.
 
-Preferred first implementation: a paired internal render endpoint and public capture endpoint, sharing a bounded PCM transport. SRV writes processed samples to its own render endpoint; the OS audio engine exposes the capture endpoint as "SameRoomVoice Microphone". The render endpoint is never a system default or a manual selection in SRV. Evaluate capture-only transport later if it offers measurable advantages and a secure producer interface. No VB-CABLE fallback in the intended product.
+Preferred first implementation: a paired internal render endpoint and public capture endpoint, sharing a bounded PCM transport. SRV writes processed samples to its own render endpoint; the OS audio engine exposes the capture endpoint as "SameRoomVoice Microphone". The render endpoint is never a system default or a manual selection in SRV. Evaluate capture-only transport later if it offers measurable advantages and a secure producer interface. No automatic VB-CABLE fallback or required dependency; a separately installed base VB-CABLE can be explicitly selected in the app.
 
 ## Quality requirements
 

@@ -6,7 +6,7 @@ These instructions apply to the entire repository. Read this file, the README, a
 
 **Owner decision: validate working product before spending approximately $300 on signing. Native Windows testing must preserve Secure Boot, TPM and normal security policy. Provide explicit driverless diagnostics using the real live capture/network/DSP pipeline, opt-in bounded local A/B recordings and no output endpoint or default changes. Never market diagnostic mode as a working virtual microphone. Native driver review and Microsoft release signing remain required for the final product.**
 
-**Owner decision (2026-12-05): no VB-CABLE or third-party virtual audio cable dependency in the intended product. A native SameRoomVoice Windows virtual microphone is a required P0 milestone, not optional future work.** Existing VB-CABLE builds are historical prototypes only. Do not restore their integration or add a third-party audio cable fallback. The removal of the obsolete settings key is migration cleanup only. Prioritize the native endpoint ahead of further advanced DSP work. Read `drivers/windows/virtual_microphone/README.md` for the implementation plan and audio-quality acceptance gates.
+**Owner decision (2026-12-06): retain the native SameRoomVoice Windows virtual microphone as the required P0 milestone and default backend, and add explicitly selected optional VB-CABLE support for independently installed base VB-CABLE.** No mandatory third-party dependency, automatic fallback, or third-party driver redistribution. The native endpoint remains a priority. VB-CABLE mode does not change recording defaults and must exclude cable capture endpoints from physical microphone selection. Read `drivers/windows/virtual_microphone/README.md` for the implementation plan and audio-quality acceptance gates.
 
 SameRoomVoice (SRV) is a Windows-first cooperative microphone isolation utility. People in the same physical room should be able to use separate PCs and voice applications without transmitting duplicate voices. Each node captures its own microphone, shares raw reference audio over an authenticated encrypted LAN multicast room, suppresses unwanted nearby speakers, and exposes cleaned audio through a virtual microphone.
 
@@ -170,7 +170,7 @@ Read docs/PROTOCOL.md before touching the wire format. Preserve compatibility wi
 - Qt 6 Widgets, QSystemTrayIcon, dialogs, QSettings and QSS. Keep visual styling in resources; no UI framework rewrite without approval.
 - Primary panel: masked room code, Connect/Disconnect, concise connected/peer count state, nonblocking warnings, audio setup, startup setting. Close to tray; explicit Exit ends sharing. Keep advanced settings and diagnostics out of the main panel.
 - Connected means local multicast membership established, not that a peer is online. Never block connection on zero peers. Show local audio errors separately.
-- Audio auto-configuration must preserve the physical source before changing defaults. Manual Select must assign all three Windows recording roles. Require a verified native SRV playback/recording pair; never route to speakers or recursively capture a virtual output.
+- Audio auto-configuration must preserve the physical source before changing defaults. Manual Select in native mode must assign all three Windows recording roles. Require a verified native SRV playback/recording pair or explicitly selected verified base VB-CABLE pair; never route to speakers or recursively capture either supported virtual output. Only native mode changes recording defaults.
 - Verify endpoint changes. PolicyConfig is currently an unofficial Windows interface; maintain a supported manual Sound settings fallback. Discord/OBS may override Windows defaults.
 - On exit, uninstall, failure, or user-initiated device changes, avoid leaving the user's microphone unusable. Restore previous defaults only when appropriate; do not overwrite subsequent manual choices.
 - Deliver the native, properly signed WDK virtual audio endpoint as P0. Do not distribute third-party cable binaries without license permission or disable signature enforcement.
@@ -296,8 +296,8 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Audit credential storage, microphone sharing boundaries, permission prompts, local-only behavior and accidental recording/logging.
 - [ ] Complete production driver hardening and supported Windows compatibility tests (native driver delivery is now P0).
 - [ ] Build and properly sign the driver; test installer/uninstaller, Windows security compatibility, endpoint lifecycle and recovery without bypassing signing.
-- [ ] Replace temporary cable-specific UI with single physical-microphone dropdown and automatic SRV endpoint selection.
-- [ ] Verify clean Windows installation, upgrade, rollback/uninstall and restoration of prior system input; remove VB-CABLE dependency.
+- [ ] Provide physical-microphone and explicit Internal/VB-CABLE backend dropdowns with automatic verified endpoint selection.
+- [ ] Verify clean Windows installation, upgrade, rollback/uninstall and restoration of prior system input; preserve independence from any mandatory VB-CABLE dependency.
 - [ ] Add package signing, versioned releases, dependency/license notices, security/privacy documentation, and user-facing troubleshooting.
 - [ ] Validate supported Windows versions, common USB/Bluetooth/built-in microphones, Discord/OBS/Teams compatibility and long-duration stability.
 - [ ] Establish release gates from repeatable tests; do not label as production-ready before acceptance.
