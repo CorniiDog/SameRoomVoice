@@ -331,3 +331,8 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - .github/workflows/windows.yml — build and packaging workflow
 
 Owner-approved product requirements take precedence over implementation preferences. If a design assumption is uncertain, document it; do not quietly change the product contract.
+
+### Disposable native runtime CI
+
+- [ ] Run the separate trusted-main hosted QEMU guest workflow with Microsoft's Windows Server 2025 Desktop Experience evaluation ISO; no guest network, host mounts, device passthrough, persisted VM image, or host boot changes. Guest alone uses test signing and trusts the exact development public certificate after checksum verification. Keep the ordinary build pipeline independent of VM availability. Guest OS setup, licensing, disk/time limits and runner acceleration must be validated before claiming success.
+- [ ] Real installed-driver stereo PCM round-trip probe (48 kHz signed 32-bit, distinct deterministic signals, three matched windows per channel; correlation and amplitude gates). Reuse native endpoint identity checks, do not open physical audio endpoints. Verify install, repair and uninstall in guest. Preserve logs; runtime evidence pending. This is a transport test, not a physical-microphone/Discord/Windows 11 release acceptance or precise latency measurement.

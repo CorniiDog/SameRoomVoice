@@ -45,3 +45,7 @@ repository and do not use the development certificate for distribution.
 
 https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-attestation
 https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings
+
+## Hosted disposable guest test
+
+The independent [Disposable native audio VM workflow](../../.github/workflows/native-vm.yml) starts after successful trusted main Windows builds. It downloads the official Microsoft Server 2025 evaluation ISO (Desktop Experience, index 2 verified), creates a blank isolated QEMU disk, performs unattended installation, enables test signing and reboots only the guest, verifies the build's checksums and imports its public certificate only in the guest. No guest network or host paths are exposed. The guest runs this harness with `-VerifyAudio` to exercise the real native endpoints and then uninstalls. The host requires an explicit serial PASS and destroys the guest disk. Logs expire after three days. The workflow can be run manually with a successful current main build ID. The evaluation image is used for short-lived evaluation, not redistributed or cached. Hosted acceleration, disk space, guest installation and audio transport are experimental until an actual run completes. Windows Server is not a substitute for physical Windows 11 acceptance. No production signing or daily-use system policy changes.
