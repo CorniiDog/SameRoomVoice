@@ -280,8 +280,8 @@ class NetworkWorker final : public QObject {
 
     struct Seen {
         ReplayWindow replay;
-        std::int64_t last = 0, lastReply = 0, answeredProbe = 0;
-        bool active = false;
+        std::int64_t last = 0, lastLive = 0, lastReply = 0, answeredProbe = 0;
+        std::uint32_t firstLiveSequence = 0;
         PeerClock clock;
     };
     std::map<std::uint64_t, Seen> seen;
@@ -300,7 +300,8 @@ public:
         for (auto& [id, peer] : seen) {
             peer.clock.reset();
             peer.answeredProbe = 0;
-            peer.active = false;
+            peer.lastLive = 0;
+            peer.firstLiveSequence = 0;
         }
     }
     void stop() {
@@ -438,7 +439,7 @@ public:
                     it=seen.erase(it);
                     continue;
                 }
-                if (peer.active && peer.last && now-peer.last<5000000) {
+                if (peer.lastLive && now-peer.lastLive<5000000) {
                     ++count;
                     if (peer.clock.ready(now)) {
                         const auto rtt=static_cast<int>(std::lround(peer.clock.rttUs()));
@@ -466,8 +467,9 @@ public:
                 Packet packet;
                 const auto raw=std::span(reinterpret_cast<const std::uint8_t*>(datagram.constData()),
                                          static_cast<std::size_t>(datagram.size()));
-                // Keep the existing UTC epoch restriction for cryptographic
-                // authentication. Audio timing itself is entirely monotonic.
+                // Allow +/-48 hours of UTC epoch skew. This is only an
+                // authentication admission bound; liveness and audio freshness
+                // require the independent monotonic challenge and age checks.
                 if (!cipher->open(raw, currentEpoch(), packet)) { ++s.invalid; continue; }
                 if (packet.session==session || packet.payload.empty()) continue;
                 const auto type=packet.payload[0];
@@ -485,8 +487,10 @@ public:
                 if (type==4) {
                     const auto t1=timestamp(bytes+1);
                     if (!t1) { ++s.invalid; continue; }
+                    // A recorded request can be replayed within the coarse
+                    // epoch window. Reply under the existing rate limit, but
+                    // do not count the sender as live without a fresh response.
                     peer.last=receivedAt;
-                    peer.active=true;
                     reply(packet.session,t1,receivedAt,peer);
                     continue;
                 }
@@ -498,10 +502,12 @@ public:
                     const auto t1=timestamp(bytes+9), t2=timestamp(bytes+17), t3=timestamp(bytes+25);
                     if (!pendingProbe || t1!=pendingProbe || peer.answeredProbe==t1) continue;
                     frame.exchange={t1,t2,t3,receivedAt};
+                    const bool wasReady=peer.clock.ready(receivedAt);
                     if (!peer.clock.observe(frame.exchange)) { ++s.invalid; continue; }
+                    if (!wasReady && peer.clock.ready(receivedAt))
+                        peer.firstLiveSequence=packet.sequence;
                     peer.answeredProbe=t1;
-                    peer.last=receivedAt;
-                    peer.active=true;
+                    peer.last=peer.lastLive=receivedAt;
                     frame.syncOnly=true;
                 } else {
                     frame.clock={qFromBigEndian<quint64>(bytes+9),
@@ -510,14 +516,14 @@ public:
                     if (!CaptureClock::valid(frame.clock)) { ++s.invalid; continue; }
                     // A fresh challenge response is required before audio is
                     // eligible for cancellation, but never for joining a room.
-                    if (!peer.clock.ready(receivedAt)) continue;
+                    if (!peer.clock.ready(receivedAt) ||
+                        packet.sequence <= peer.firstLiveSequence) continue;
                     const double age=receivedAt-peer.clock.toLocal(frame.clock.observedUs);
                     if (age>200000 || age<-50000) { ++s.invalid; continue; }
                     frame.timeUs=frame.clock.nominalUs;
                     for (int i=0; i<blockSize; ++i)
                         frame.samples[i]=qFromLittleEndian<qint16>(bytes+33+i*2)/32768.f;
-                    peer.last=receivedAt;
-                    peer.active=true;
+                    peer.last=peer.lastLive=receivedAt;
                 }
                 if (!s.receive.push(frame)) ++s.dropped;
             }

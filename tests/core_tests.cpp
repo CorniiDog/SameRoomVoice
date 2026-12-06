@@ -112,4 +112,21 @@ void referenceGapRegression(){
 int main(){try{alignmentRegression();gccPhatRegression();timelineRegression();referenceGapRegression();using namespace srv;auto p=makeFilter("nlms");Samples x{},y{},ref{};x.fill(.2f);p->process(x,{},y);CHECK(x==y);auto bypass=makeFilter("passthrough");Reference r{1,&ref};bypass->process(x,std::span(&r,1),y);CHECK(x==y);
  std::mt19937 rng(12);std::uniform_real_distribution<float> rand(-.5f,.5f);double before=0,after=0;for(int k=0;k<150;k++){for(int i=0;i<blockSize;i++){ref[i]=rand(rng);x[i]=ref[i]*.25f;}p->process(x,std::span(&r,1),y);if(k>100)for(int i=0;i<blockSize;i++){before+=x[i]*x[i];after+=y[i]*y[i];}}CHECK(after<before*.03);p->process(x,{},y);CHECK(x==y);std::cout<<"NLMS synthetic attenuation: "<<10*log10(before/after)<<" dB\n";
  SpscQueue<int,8> q;for(int i=0;i<7;i++)CHECK(q.push(i));CHECK(!q.push(7));int n;for(int i=0;i<7;i++){CHECK(q.pop(n));CHECK(n==i);}CHECK(!q.pop(n));std::jthread producer([&]{for(int i=0;i<100000;i++)while(!q.push(i))std::this_thread::yield();});for(int i=0;i<100000;i++){while(!q.pop(n))std::this_thread::yield();CHECK(n==i);}producer.join();
- auto code=generateRoomCode();RoomCipher a(code),b(code),wrong(generateRoomCode());auto id=randomSession();std::vector<uint8_t> data{1,2,3,4};auto bytes=a.seal(id,3,100,data);Packet packet;CHECK(b.open(bytes,100,packet));CHECK(packet.payload==data&&packet.session==id&&packet.sequence==3);CHECK(b.open(bytes,101,packet));CHECK(!b.open(bytes,102,packet));CHECK(!wrong.open(bytes,100,packet));bytes.back()^=1;CHECK(!b.open(bytes,100,packet));CHECK(a.multicastGroup()==b.multicastGroup());ReplayWindow w;CHECK(w.accept(20));CHECK(!w.accept(20));CHECK(w.accept(18));CHECK(!w.accept(18));CHECK(w.accept(100));CHECK(!w.accept(20));std::cout<<"PASS: passthrough, adaptive FIR, SPSC ordering, authenticated encryption, wrong key, tamper, epoch and replay tests\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+ auto code=generateRoomCode();RoomCipher a(code),b(code),wrong(generateRoomCode());auto id=randomSession();std::vector<uint8_t> data{1,2,3,4};auto bytes=a.seal(id,3,100,data);Packet packet;CHECK(b.open(bytes,100,packet));CHECK(packet.payload==data&&packet.session==id&&packet.sequence==3);CHECK(b.open(bytes,101,packet));
+ // Coarse UTC admission is symmetric and inclusive at 48 hours.
+ static_assert(epochTolerance==2880);
+ const std::uint64_t center=100000;
+ const auto old=a.seal(id,4,center-epochTolerance,data);
+ const auto future=a.seal(id,5,center+epochTolerance,data);
+ CHECK(b.open(old,center,packet));CHECK(packet.epoch==center-epochTolerance);
+ CHECK(b.open(future,center,packet));CHECK(packet.epoch==center+epochTolerance);
+ CHECK(!b.open(old,center+1,packet));
+ CHECK(!b.open(future,center-1,packet));
+ CHECK(!wrong.open(future,center,packet));
+ auto altered=future;altered[11]^=1;CHECK(!b.open(altered,center,packet));
+ // Unsigned differences must not wrap at either epoch boundary.
+ const auto zero=a.seal(id,6,0,data);
+ const auto max=a.seal(id,7,UINT64_MAX,data);
+ CHECK(b.open(zero,epochTolerance,packet));
+ CHECK(b.open(max,UINT64_MAX-epochTolerance,packet));
+ CHECK(!b.open(max,0,packet));CHECK(!b.open(zero,UINT64_MAX,packet));CHECK(!wrong.open(bytes,100,packet));bytes.back()^=1;CHECK(!b.open(bytes,100,packet));CHECK(a.multicastGroup()==b.multicastGroup());ReplayWindow w;CHECK(w.accept(20));CHECK(!w.accept(20));CHECK(w.accept(18));CHECK(!w.accept(18));CHECK(w.accept(100));CHECK(!w.accept(20));std::cout<<"PASS: passthrough, adaptive FIR, SPSC ordering, authenticated encryption, wrong key, tamper, epoch and replay tests\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

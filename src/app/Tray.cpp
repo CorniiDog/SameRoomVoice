@@ -76,7 +76,7 @@ void Tray::toggle(){notice_.clear();if(requested_){requested_=false;engine_.disc
 void Tray::refresh(){checkAudioFailure();connect_->setText(requested_?"Disconnect":"Connect");room_->setEnabled(!requested_);generate_->setEnabled(!requested_);bool joined=engine_.joined();int peers=engine_.peers();status_->setText(joined?QString("Connected · Encrypted · %1 peer(s)").arg(peers):requested_?"Connecting / retrying…":"Disconnected");QString warning=notice_;if(joined&&peers==0)warning+="\nNo peers detected. Listening automatically.";if(joined && peers>0) warning += QString("\nPeer clock sync: %1/%2 | best RTT: %3")
     .arg(engine_.synchronizedPeers()).arg(peers)
     .arg(engine_.synchronizedPeers() ? QString("%1 ms").arg(engine_.bestPeerRttUs()/1000.0,0,'f',2) : QString("acquiring"));
-if(engine_.invalid())warning+="\nSome packets failed authentication or timing validation. Verify room code and UTC security epoch if peers are missing.";if(engine_.dropped())warning+=QString("\nDropped audio blocks: %1").arg(engine_.dropped());warning_->setText(warning.trimmed());if (diagnostics_) {
+if(engine_.invalid())warning+="\nSome packets failed authentication or timing validation. Verify room code and UTC date/time (48-hour tolerance) if peers are missing.";if(engine_.dropped())warning+=QString("\nDropped audio blocks: %1").arg(engine_.dropped());warning_->setText(warning.trimmed());if (diagnostics_) {
     audioStatus_->setText(engine_.audioReady()
         ? QString("Diagnostic capture and DSP active; no playback.\nMic rate: %1 | corrected peers: %2")
             .arg(engine_.captureClockLocked() ? QString("%1 ppm").arg(engine_.captureRatePpm())
