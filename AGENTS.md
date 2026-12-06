@@ -4,6 +4,8 @@ These instructions apply to the entire repository. Read this file, the README, a
 
 ## 1. Product mission and non-negotiable requirements
 
+**Owner decision: validate working product before spending approximately $300 on signing. Native Windows testing must preserve Secure Boot, TPM and normal security policy. Provide explicit driverless diagnostics using the real live capture/network/DSP pipeline, opt-in bounded local A/B recordings and no output endpoint or default changes. Never market diagnostic mode as a working virtual microphone. Native driver review and Microsoft release signing remain required for the final product.**
+
 **Owner decision (2026-12-05): no VB-CABLE or third-party virtual audio cable dependency in the intended product. A native SameRoomVoice Windows virtual microphone is a required P0 milestone, not optional future work.** Existing VB-CABLE builds are historical prototypes only. Prioritize the native endpoint ahead of further advanced DSP work. Read `drivers/windows/virtual_microphone/README.md` for the implementation plan and audio-quality acceptance gates.
 
 SameRoomVoice (SRV) is a Windows-first cooperative microphone isolation utility. People in the same physical room should be able to use separate PCs and voice applications without transmitting duplicate voices. Each node captures its own microphone, shares raw reference audio over an authenticated encrypted LAN multicast room, suppresses unwanted nearby speakers, and exposes cleaned audio through a virtual microphone.

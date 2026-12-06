@@ -4,6 +4,8 @@
 #include "dsp/algorithms/synchronization/ReferenceSynchronizer.hpp"
 #include "platform/windows/NativeEndpoints.hpp"
 #include "audio/PcmConversion.hpp"
+#include "audio/ComparisonWav.hpp"
+#include <QSaveFile>
 #include <QAudioSource>
 #include <QAudioSink>
 #include <QAudioFormat>
@@ -45,17 +47,200 @@ QAudioFormat nativeOutputFormatFor(const QAudioDevice& device) {
 }
 std::int16_t pcm(float x){return static_cast<std::int16_t>(std::lrint(std::clamp(x,-1.f,.999969f)*32768.f));}
 }
-class AudioWorker final:public QObject {
- Shared& s; Engine* owner; QAudioSource* source=nullptr; QAudioSink* sink=nullptr; QIODevice *in=nullptr,*out=nullptr; QTimer* timer=nullptr; QByteArray pending,writePending; QAudioFormat inFmt,outFmt; std::int64_t nextTime=0;
+class AudioWorker final : public QObject {
+    Shared& s;
+    Engine* owner;
+    QAudioSource* source = nullptr;
+    QAudioSink* sink = nullptr;
+    QIODevice *in = nullptr, *out = nullptr;
+    QTimer* timer = nullptr;
+    QByteArray pending, writePending;
+    QAudioFormat inFmt, outFmt;
+    std::int64_t nextTime = 0;
+    bool diagnosticMode = false;
+    std::unique_ptr<QSaveFile> recording;
+    unsigned recordedBlocks = 0;
+    std::int64_t lastRecordedTime = 0;
+
+    template<class Buffer>
+    bool writeRecording(const Buffer& data) {
+        return recording->write(reinterpret_cast<const char*>(data.data()),
+                                static_cast<qint64>(data.size())) == static_cast<qint64>(data.size());
+    }
+    void failRecording(const QString& detail) {
+        if (recording) recording->cancelWriting();
+        recording.reset();
+        emit owner->comparisonState(false, detail);
+    }
+
 public:
- AudioWorker(Shared& sh,Engine* e):s(sh),owner(e){}
- void stop(){s.audioReady=false;if(timer){timer->stop();delete timer;timer=nullptr;}if(source){source->stop();delete source;source=nullptr;}if(sink){sink->stop();delete sink;sink=nullptr;}in=out=nullptr;pending.clear();writePending.clear();nextTime=0;}
- void start(QAudioDevice input,QAudioDevice output){stop();if(input.isNull()||output.isNull()||!isExternalCaptureEndpoint(input.id())||!isNativeRenderEndpoint(output.id())){emit owner->notice("Native endpoint or microphone could not be verified; audio remains stopped.");return;}inFmt=inputFormatFor(input);outFmt=nativeOutputFormatFor(output);if(!inFmt.isValid()||!outFmt.isValid()){emit owner->notice("48 kHz microphone input and native stereo PCM32 output are required.");return;}
-  source=new QAudioSource(input,inFmt,this);sink=new QAudioSink(output,outFmt,this);source->setBufferSize(4*blockSize*inFmt.bytesPerFrame());sink->setBufferSize(4*blockSize*outFmt.bytesPerFrame());in=source->start();out=sink->start();if(!in||!out||source->error()!=QAudio::NoError||sink->error()!=QAudio::NoError||source->state()==QAudio::StoppedState||sink->state()==QAudio::StoppedState){stop();emit owner->notice("Could not open selected audio devices.");return;}s.audioReady=true;
-  connect(in,&QIODevice::readyRead,this,[this]{capture();});timer=new QTimer(this);timer->setTimerType(Qt::PreciseTimer);timer->setInterval(3);connect(timer,&QTimer::timeout,this,[this]{capture();play();if(source->state()==QAudio::StoppedState||sink->state()==QAudio::StoppedState){s.audioReady=false;}});timer->start();}
- void capture(){if(!in||!s.audioReady)return;pending+=in->readAll();const int stride=inFmt.bytesPerFrame(),bytes=blockSize*stride;if(pending.size()>bytes*20){pending.remove(0,pending.size()-bytes*4);nextTime=0;++s.dropped;}const auto estimated=nowUs()-static_cast<std::int64_t>(pending.size()/stride)*1000000/sampleRate;if(!nextTime||std::llabs(nextTime-estimated)>100000)nextTime=estimated; // estimate capture clock from delivered buffers; not hardware timestamps
-  while(pending.size()>=bytes){TimedFrame f;f.timeUs=nextTime;nextTime+=10000;auto p=reinterpret_cast<const uchar*>(pending.constData());for(int i=0;i<blockSize;i++){float sum=0;for(int c=0;c<inFmt.channelCount();c++){const float value=inFmt.normalizedSampleValue(p+i*stride+c*inFmt.bytesPerSample());if(std::isfinite(value))sum+=value;}f.samples[i]=sum/inFmt.channelCount();}pending.remove(0,bytes);if(!s.capture.push(f))++s.dropped;}}
- void play(){if(!out||!s.audioReady)return;TimedFrame f;while(s.output.pop(f)){if(writePending.size()>outFmt.bytesPerFrame()*blockSize*6){writePending.clear();++s.dropped;}QByteArray bytes(blockSize*outFmt.bytesPerFrame(), char(0));auto p=reinterpret_cast<uchar*>(bytes.data());for(int i=0;i<blockSize;i++)for(int c=0;c<outFmt.channelCount();c++)qToLittleEndian<qint32>(floatToPcm32(f.samples[i]),p+i*outFmt.bytesPerFrame()+4*c);writePending+=bytes;}if(!writePending.isEmpty()){auto n=out->write(writePending.constData(),std::max<qint64>(0,std::min<qint64>(writePending.size(),sink->bytesFree())));if(n>0)writePending.remove(0,n);}}
+    AudioWorker(Shared& shared, Engine* engine) : s(shared), owner(engine) {}
+
+    void finishComparison() {
+        if (!recording) return;
+        if (!recordedBlocks) {
+            failRecording("No processed audio received; no file saved.");
+            return;
+        }
+        if (!recording->seek(0) || !writeRecording(ComparisonWav::header(recordedBlocks))
+            || !recording->commit()) {
+            failRecording("Comparison could not be saved.");
+            return;
+        }
+        const auto path = recording->fileName();
+        recording.reset();
+        emit owner->comparisonState(false,
+            QString("Saved %1 seconds: %2 (left raw, right filtered)")
+                .arg(recordedBlocks / 100.0, 0, 'f', 2).arg(path));
+    }
+
+    void beginComparison(const QString& path) {
+        if (!diagnosticMode || !s.audioReady || recording) {
+            emit owner->comparisonState(false, "Start diagnostic audio first.");
+            return;
+        }
+        recording = std::make_unique<QSaveFile>(path);
+        recordedBlocks = 0;
+        lastRecordedTime = 0;
+        if (!recording->open(QIODevice::WriteOnly) ||
+            !writeRecording(ComparisonWav::header(0))) {
+            failRecording("Could not open the selected WAV file.");
+            return;
+        }
+        emit owner->comparisonState(true, "Recording comparison (maximum 60 seconds).");
+    }
+
+    void stop() {
+        finishComparison();
+        s.audioReady = false;
+        if (timer) { timer->stop(); delete timer; timer = nullptr; }
+        if (source) { source->stop(); delete source; source = nullptr; }
+        if (sink) { sink->stop(); delete sink; sink = nullptr; }
+        in = out = nullptr;
+        pending.clear();
+        writePending.clear();
+        nextTime = 0;
+        ProcessedFrame stale;
+        while (s.output.pop(stale)) {}
+        ++s.generation;
+    }
+
+    void start(QAudioDevice input, QAudioDevice output, bool diagnostics) {
+        stop();
+        diagnosticMode = diagnostics;
+        if (input.isNull() || !isExternalCaptureEndpoint(input.id()) ||
+            (!diagnostics && (output.isNull() || !isNativeRenderEndpoint(output.id())))) {
+            emit owner->notice("Microphone or native endpoint could not be verified.");
+            return;
+        }
+        inFmt = inputFormatFor(input);
+        outFmt = diagnostics ? QAudioFormat{} : nativeOutputFormatFor(output);
+        if (!inFmt.isValid() || (!diagnostics && !outFmt.isValid())) {
+            emit owner->notice("48 kHz microphone input and, in native mode, stereo PCM32 output are required.");
+            return;
+        }
+        source = new QAudioSource(input, inFmt, this);
+        source->setBufferSize(4 * blockSize * inFmt.bytesPerFrame());
+        in = source->start();
+        if (!diagnostics) {
+            sink = new QAudioSink(output, outFmt, this);
+            sink->setBufferSize(4 * blockSize * outFmt.bytesPerFrame());
+            out = sink->start();
+        }
+        if (!in || source->error() != QAudio::NoError || source->state() == QAudio::StoppedState ||
+            (!diagnostics && (!out || sink->error() != QAudio::NoError ||
+                              sink->state() == QAudio::StoppedState))) {
+            stop();
+            emit owner->notice("Could not open selected audio devices.");
+            return;
+        }
+        s.audioReady = true;
+        connect(in, &QIODevice::readyRead, this, [this] { capture(); });
+        timer = new QTimer(this);
+        timer->setTimerType(Qt::PreciseTimer);
+        timer->setInterval(3);
+        connect(timer, &QTimer::timeout, this, [this] {
+            if (source->state() == QAudio::StoppedState ||
+                (sink && sink->state() == QAudio::StoppedState)) {
+                s.audioReady = false;
+                finishComparison();
+                return;
+            }
+            capture();
+            play();
+        });
+        timer->start();
+    }
+
+    void capture() {
+        if (!in || !s.audioReady) return;
+        pending += in->readAll();
+        const int stride = inFmt.bytesPerFrame(), bytes = blockSize * stride;
+        if (pending.size() > bytes * 20) {
+            pending.remove(0, ((pending.size() - bytes * 4) / stride) * stride);
+            nextTime = 0;
+            ++s.dropped;
+        }
+        const auto estimated = nowUs() - static_cast<std::int64_t>(pending.size() / stride)
+            * 1000000 / sampleRate;
+        if (!nextTime || std::llabs(nextTime - estimated) > 100000) nextTime = estimated;
+        while (pending.size() >= bytes) {
+            TimedFrame frame;
+            frame.timeUs = nextTime;
+            nextTime += 10000;
+            const auto* p = reinterpret_cast<const uchar*>(pending.constData());
+            for (int i = 0; i < blockSize; ++i) {
+                float sum = 0;
+                for (int c = 0; c < inFmt.channelCount(); ++c) {
+                    const float value = inFmt.normalizedSampleValue(p + i * stride + c * inFmt.bytesPerSample());
+                    if (std::isfinite(value)) sum += value;
+                }
+                frame.samples[i] = sum / inFmt.channelCount();
+            }
+            pending.remove(0, bytes);
+            if (!s.capture.push(frame)) ++s.dropped;
+        }
+    }
+
+    void play() {
+        if (!s.audioReady) return;
+        ProcessedFrame frame;
+        while (s.output.pop(frame)) {
+            if (diagnosticMode) {
+                if (recording) {
+                    // Do not silently concatenate discontinuous audio in a measurement.
+                    if (lastRecordedTime && frame.timeUs != lastRecordedTime + 10000) {
+                        failRecording("Audio discontinuity; comparison discarded. Retry after audio stabilizes.");
+                        continue;
+                    }
+                    if (!writeRecording(ComparisonWav::encode(frame.raw, frame.cleaned))) {
+                        failRecording("Comparison write failed.");
+                        continue;
+                    }
+                    lastRecordedTime = frame.timeUs;
+                    if (++recordedBlocks >= ComparisonWav::maxBlocks) finishComparison();
+                }
+                continue;
+            }
+            if (!out) continue;
+            if (writePending.size() > outFmt.bytesPerFrame() * blockSize * 6) {
+                writePending.clear();
+                ++s.dropped;
+            }
+            QByteArray bytes(blockSize * outFmt.bytesPerFrame(), char(0));
+            auto* p = reinterpret_cast<uchar*>(bytes.data());
+            for (int i = 0; i < blockSize; ++i)
+                for (int c = 0; c < outFmt.channelCount(); ++c)
+                    qToLittleEndian<qint32>(floatToPcm32(frame.cleaned[i]),
+                        p + i * outFmt.bytesPerFrame() + 4 * c);
+            writePending += bytes;
+        }
+        if (out && !writePending.isEmpty()) {
+            auto n = out->write(writePending.constData(),
+                std::max<qint64>(0, std::min<qint64>(writePending.size(), sink->bytesFree())));
+            if (n > 0) writePending.remove(0, n);
+        }
+    }
 };
 class NetworkWorker final:public QObject {
  Shared& s; Engine* owner; QUdpSocket* socket=nullptr; QTimer* timer=nullptr; std::unique_ptr<RoomCipher> cipher; QHostAddress group; std::uint64_t session=0; std::uint32_t sequence=0; bool requested=false; std::int64_t nextHeartbeat=0,nextRetry=0; static constexpr quint16 port=45862;
@@ -203,8 +388,8 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
                 // system. Reset before using the changed reference, rather
                 // than applying coefficients learned at the old offset.
                 if (coordinatesChanged) filter->reset();
-                TimedFrame output = input;
-                filter->process(input.samples, std::span(references.data(), usable), output.samples);
+                ProcessedFrame output{input.timeUs, input.samples, {}};
+                filter->process(input.samples, std::span(references.data(), usable), output.cleaned);
                 if (!shared_.output.push(output)) ++shared_.dropped;
             }
             if (!work) std::this_thread::sleep_for(1ms);
@@ -212,13 +397,19 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
     });
 }
 Engine::~Engine(){QMetaObject::invokeMethod(network_,[this]{network_->stop();},Qt::BlockingQueuedConnection);QMetaObject::invokeMethod(audio_,[this]{audio_->stop();},Qt::BlockingQueuedConnection);dsp_.request_stop();dsp_.join();networkThread_.quit();audioThread_.quit();networkThread_.wait();audioThread_.wait();}
-quint64 Engine::configureAudio(QAudioDevice input, QAudioDevice output) {
+quint64 Engine::configureAudio(QAudioDevice input, QAudioDevice output, bool diagnostics) {
     const auto request = ++nextAudioRequest_;
-    QMetaObject::invokeMethod(audio_, [this,input,output,request] {
-        audio_->start(input,output);
+    QMetaObject::invokeMethod(audio_, [this,input,output,request,diagnostics] {
+        audio_->start(input,output,diagnostics);
         emit audioConfigured(request,shared_.audioReady.load());
     },Qt::QueuedConnection);
     return request;
+}
+void Engine::startComparison(QString path) {
+    QMetaObject::invokeMethod(audio_, [this,path] { audio_->beginComparison(path); }, Qt::QueuedConnection);
+}
+void Engine::stopComparison() {
+    QMetaObject::invokeMethod(audio_, [this] { audio_->finishComparison(); }, Qt::QueuedConnection);
 }
 void Engine::connectRoom(QString code){QMetaObject::invokeMethod(network_,[this,code]{network_->start(code);},Qt::QueuedConnection);}
 void Engine::disconnectRoom(){QMetaObject::invokeMethod(network_,[this]{network_->stop();},Qt::QueuedConnection);}

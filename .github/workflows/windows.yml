@@ -99,6 +99,18 @@ jobs:
       - name: Test installer lifecycle with isolated user-mode fixture
         shell: pwsh
         run: ./packaging/windows/test-installer-lifecycle.ps1
+      - name: Prepare driverless diagnostic package
+        shell: pwsh
+        run: |
+          Set-Content -Path dist/Start-Diagnostics.cmd -Encoding ascii -Value '@echo off','cd /d "%~dp0"','start "" "%~dp0SameRoomVoice.exe" --diagnostics'
+          Copy-Item docs/DIAGNOSTICS.md dist/
+      - uses: actions/upload-artifact@v6
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: SameRoomVoice-driverless-diagnostics
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
       - uses: actions/upload-artifact@v6
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:

@@ -5,8 +5,10 @@ import os
 import subprocess
 
 SIGNED = "SameRoomVoice-DEV-TEST-VM-only"
+DIAGNOSTICS = "SameRoomVoice-driverless-diagnostics"
 MANAGED = {
     SIGNED,
+    DIAGNOSTICS,
     "SameRoomVoice-windows-x64",
     "native-dev-app-input",
     "native-unsigned-driver-build-input-NOT-FOR-INSTALL",
@@ -47,7 +49,18 @@ def plan(artifacts, runs, workflow_id, current_id, after):
             raise RuntimeError("Successful packaging did not publish an installer")
     keep = max(candidates, key=lambda a: (a["created_at"], a["id"]), default=None)
     keep_id = keep["id"] if keep else None
-    return keep_id, [a for a in eligible if a["id"] != keep_id]
+    diagnostic_candidates = [
+        a for a in eligible if a["name"] == DIAGNOSTICS
+        and runs[a["workflow_run"]["id"]].get("head_branch") == "main"
+        and (a["workflow_run"]["id"] == current_id and after
+             or runs[a["workflow_run"]["id"]].get("conclusion") == "success")
+    ]
+    latest_diagnostic = max(diagnostic_candidates,
+        key=lambda a: (a["created_at"], a["id"]), default=None)
+    keep_ids = {keep_id}
+    if latest_diagnostic:
+        keep_ids.add(latest_diagnostic["id"])
+    return keep_id, [a for a in eligible if a["id"] not in keep_ids]
 
 
 def api(endpoint, *args):

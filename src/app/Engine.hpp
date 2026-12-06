@@ -10,8 +10,13 @@
 #include <thread>
 namespace srv {
 struct TimedFrame {std::uint64_t session=0; std::int64_t timeUs=0; Samples samples{}; std::uint32_t sequence=0;};
+struct ProcessedFrame {
+    std::int64_t timeUs = 0;
+    Samples raw{}, cleaned{};
+};
 struct Shared {
- SpscQueue<TimedFrame,128> capture, transmit, receive, output;
+ SpscQueue<TimedFrame,128> capture, transmit, receive;
+ SpscQueue<ProcessedFrame,128> output;
  std::atomic<bool> joined{false}, audioReady{false};
  std::atomic<int> peers{0};
  std::atomic<unsigned> invalid{0}, dropped{0};
@@ -26,7 +31,9 @@ class Engine final: public QObject {
  AudioWorker* audio_; NetworkWorker* network_; std::jthread dsp_;
 public:
  explicit Engine(QObject* parent=nullptr); ~Engine() override;
- quint64 configureAudio(QAudioDevice input,QAudioDevice output);
+ quint64 configureAudio(QAudioDevice input,QAudioDevice output, bool diagnostics = false);
+ void startComparison(QString path);
+ void stopComparison();
  void connectRoom(QString code); void disconnectRoom();
  void setBypass(bool value){shared_.bypass.store(value);}
  void setExperimentalAlignment(bool enabled){shared_.experimentalAlignment.store(enabled);}
@@ -35,5 +42,6 @@ public:
 signals:
  void notice(QString message);
  void audioConfigured(quint64 requestId, bool success);
+ void comparisonState(bool recording, QString detail);
 };
 }

@@ -48,6 +48,18 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(keep, 10)
         self.assertEqual({a["id"] for a in remove}, {1, 2, 3, 7, 8, 9})
 
+    def test_diagnostic_package_retention(self):
+        self.artifacts.extend([artifact(10, cleanup.DIAGNOSTICS, 1),
+                               artifact(11, cleanup.DIAGNOSTICS, 2),
+                               artifact(12, cleanup.DIAGNOSTICS, 5),
+                               artifact(13, cleanup.SIGNED, 5)])
+        _, before = cleanup.plan(self.artifacts, self.runs, 7, 5, False)
+        self.assertIn(10, {a["id"] for a in before})
+        self.assertNotIn(11, {a["id"] for a in before})
+        _, after = cleanup.plan(self.artifacts, self.runs, 7, 5, True)
+        self.assertIn(11, {a["id"] for a in after})
+        self.assertNotIn(12, {a["id"] for a in after})
+
     def test_missing_replacement_fails_closed(self):
         with self.assertRaises(RuntimeError):
             cleanup.plan(self.artifacts, self.runs, 7, 5, True)

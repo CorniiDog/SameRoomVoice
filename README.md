@@ -2,7 +2,11 @@
 
 Hostless C++20/Qt6 cooperative microphone isolation for trusted LAN rooms. The app exchanges encrypted PCM references, applies a conservative NLMS filter with optional experimental GCC-PHAT delay tracking, and routes processed audio to its own native Windows virtual microphone. No VB-CABLE dependency.
 
-## Development testing
+## Native Windows testing without a driver
+
+Download `SameRoomVoice-driverless-diagnostics` from the latest successful main Actions run. Extract and launch `Start-Diagnostics.cmd`. No VM, administrator rights, Secure Boot changes or virtual cable are required. Select the physical microphone, connect two PCs and record a local raw/filtered stereo comparison. See [diagnostic instructions](docs/DIAGNOSTICS.md). This is not a virtual microphone yet.
+
+## Development testing (kernel driver only)
 
 **Experimental kernel driver. Use only an isolated snapshot-backed Windows 11 x64 test VM.** The WDK build and INF validation have passed. Actual native installation, endpoint streaming, default switching and audio quality remain unverified. Download the separately marked `SameRoomVoice-DEV-TEST-VM-only` artifact only after a successful full workflow. Follow [the VM test-signing and installation guide](packaging/windows/DEV-TESTING.md). The ordinary desktop ZIP is not a complete installation.
 

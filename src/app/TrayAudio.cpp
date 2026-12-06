@@ -27,6 +27,11 @@ constexpr auto missingDriverMessage =
 }
 
 void Tray::restore() {
+    if (diagnostics_) {
+        startup_->setEnabled(false);
+        notice_ = "Select a microphone to begin driverless diagnostics. Room connection and recording are opt-in.";
+        return;
+    }
     room_->setText(unprotectSecret(settings_.value("secret").toByteArray()));
     startup_->blockSignals(true);
     startup_->setChecked(settings_.value("startup", false).toBool());
@@ -53,6 +58,14 @@ void Tray::restore() {
 }
 
 void Tray::applyAudio(const QAudioDevice& input) {
+    if (diagnostics_) {
+        if (recording_ || comparisonPending_ || input.isNull() || !isExternalCaptureEndpoint(input.id())) return;
+        physical_ = input;
+        pendingAudioRequest_ = engine_.configureAudio(input, {}, true);
+        notice_ = "Opening microphone for diagnostics...";
+        refresh();
+        return;
+    }
     const auto native = findNativeEndpoints();
     if (!native.available()) {
         QMessageBox::warning(&panel_, "Audio setup", missingDriverMessage);
@@ -80,6 +93,11 @@ void Tray::handleAudioConfigured(quint64 request, bool success) {
     const bool join = autoJoin_;
     changeDefaults_ = autoJoin_ = false;
     previouslyReady_ = success && engine_.audioReady();
+    if (diagnostics_) {
+        notice_ = previouslyReady_ ? "Diagnostic audio ready. Connect to a room or record a local comparison." : "Diagnostic microphone could not be opened.";
+        refresh();
+        return;
+    }
     if (!previouslyReady_) {
         QString recovery;
         restoreDefaultCapture(recovery);
@@ -106,6 +124,11 @@ void Tray::checkAudioFailure() {
     if (pendingAudioRequest_) return;
     const bool ready = engine_.audioReady();
     if (previouslyReady_ && !ready) {
+        if (diagnostics_) {
+            notice_ = "Diagnostic microphone stopped. Reconfigure audio.";
+            previouslyReady_ = false;
+            return;
+        }
         QString recovery;
         restoreDefaultCapture(recovery);
         notice_ = "Audio stopped. " + recovery;
@@ -114,8 +137,9 @@ void Tray::checkAudioFailure() {
 }
 
 void Tray::setupAudio(bool manual) {
-    const auto native = findNativeEndpoints();
-    if (!native.available()) {
+    if (recording_ || comparisonPending_) return;
+    const auto native = diagnostics_ ? NativeEndpoints{} : findNativeEndpoints();
+    if (!diagnostics_ && !native.available()) {
         QMessageBox::warning(&panel_, "Audio setup", missingDriverMessage);
         return;
     }
@@ -163,7 +187,7 @@ void Tray::setupAudio(bool manual) {
         }
     }
     layout.addRow("Microphone", &microphones);
-    QLabel hint("The native SameRoomVoice recording and playback endpoints are selected automatically.");
+    QLabel hint(diagnostics_ ? "No output device will be opened and recording defaults are unchanged." : "The native SameRoomVoice recording and playback endpoints are selected automatically.");
     hint.setWordWrap(true);
     layout.addRow(&hint);
     QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);

@@ -34,6 +34,7 @@ int main(int argc, char** argv) {
     }
 
     const bool startInTray = app.arguments().contains("--startup");
-    srv::Tray tray(startInTray);
+    const bool diagnostics = app.arguments().contains("--diagnostics");
+    srv::Tray tray(startInTray, diagnostics);
     return app.exec();
 }
