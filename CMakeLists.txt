@@ -28,6 +28,9 @@ add_test(NAME srv_streaming_alignment_tests COMMAND srv_streaming_alignment_test
 add_executable(srv_clock_drift_tests tests/dsp/clock_drift_tests.cpp)
 target_include_directories(srv_clock_drift_tests PRIVATE src)
 add_test(NAME srv_clock_drift_tests COMMAND srv_clock_drift_tests)
+add_executable(srv_peer_clock_tests tests/network/peer_clock_tests.cpp)
+target_include_directories(srv_peer_clock_tests PRIVATE src)
+add_test(NAME srv_peer_clock_tests COMMAND srv_peer_clock_tests)
 
 # Portable tests for the native virtual microphone transport (no WDK needed).
 add_executable(srv_pcm_ring_tests tests/driver/pcm_ring_tests.cpp)

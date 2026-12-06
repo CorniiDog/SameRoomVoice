@@ -122,7 +122,7 @@ The current model is one process with a Qt UI thread, Qt audio worker, Qt networ
 - No blocking network operations, disk I/O, synchronous logging, contended locks, heap allocation, object destruction or expensive initialization in the eventual real-time DSP callback. Move work outside it and eliminate existing allocations incrementally.
 - DSP filter state belongs to its processing thread. Transfer configuration through safe snapshots or commands. Prepare new algorithms off-thread, swap at block boundaries, retire old objects off-thread, and handle algorithm latency changes without audible discontinuities.
 - Document startup/shutdown ordering, stop/join semantics, queue lifetimes and recovery. Avoid detached threads. Test sleep/resume, reconfiguration, unplugging and repeated reconnects.
-- Use monotonic clocks for local deadlines, heartbeat expiry and retry intervals. Unix UTC time is for cryptographic epochs and any explicitly versioned timestamps, not elapsed-time scheduling or audio sample synchronization. Handle wall-clock jumps.
+- Use monotonic clocks for local deadlines, heartbeat expiry and retry intervals. Unix UTC time is only for cryptographic epochs in the current live protocol. Peer timing maps monotonic domains using encrypted four-timestamp probes at approximately 1 Hz; never modify OS clocks. Authentication with substantially wrong UTC remains a separate security-design gate.
 - Target stable deadlines under gaming CPU load. Measure before adding thread pools, SIMD or elevated priority. Use Windows MMCSS appropriately when validated; do not use arbitrary real-time priority.
 
 ## 5. Audio processing and replaceable algorithms
@@ -265,6 +265,7 @@ Legend: [x] = implemented or verified to the extent explicitly described; [ ] = 
 - [ ] Separate audio capture/output, networking, crypto, DSP pipeline and GUI into focused modules where appropriate; maintain portable tests.
   - [ ] Normalize compressed prototype source formatting; split workers and tests without changing behavior.
 - [ ] Add hardware sample counters and stable capture timestamps; separate monotonic scheduling from UTC epochs.
+  - [ ] P0: peer-relative four-timestamp monotonic clock mapping, RTT diagnostics, affine rate model and monotonic capture/deadline integration implemented; CI and real LAN acceptance pending. UTC-based authentication remains intentionally unchanged; design separate freshness/replay protection before removing it.
 - [ ] Implement bounded per-peer sequence-aware jitter buffers, loss/reorder handling and stale-reference rejection.
   - [x] Fixed-capacity per-session reference timeline with sequence/timestamp duplicate rejection, reordering, deadline closure and single-use consumption; portable regression passed (2026-12-05). Windows/LAN integration and adaptive jitter remain unverified.
 - [ ] Implement GCC-PHAT or equivalent delay estimation, confidence gating and fractional-sample alignment.

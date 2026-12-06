@@ -2,6 +2,7 @@
 #include "dsp/VoiceFilter.hpp"
 #include "dsp/SpscQueue.hpp"
 #include "dsp/algorithms/synchronization/CaptureClock.hpp"
+#include "network/PeerClock.hpp"
 #include <QObject>
 #include <QThread>
 #include <QAudioDevice>
@@ -16,7 +17,8 @@ struct TimedFrame {
     Samples samples{};
     std::uint32_t sequence = 0;
     ClockObservation clock{};
-    bool clockOnly = false;
+    ClockExchange exchange{};
+    bool syncOnly = false;
 };
 struct ProcessedFrame {
     std::int64_t timeUs = 0;
@@ -30,7 +32,8 @@ struct Shared {
  std::atomic<unsigned> invalid{0}, dropped{0};
  std::atomic<unsigned> generation{0};
  std::atomic<bool> bypass{false}, experimentalAlignment{false}, clockCorrection{false};
- std::atomic<unsigned> correctedPeers{0};
+ std::atomic<unsigned> correctedPeers{0}, synchronizedPeers{0};
+ std::atomic<int> bestPeerRttUs{0};
  std::atomic<bool> captureClockLocked{false};
  std::atomic<int> captureRatePpm{0};
 };
@@ -50,6 +53,8 @@ public:
  void setExperimentalAlignment(bool enabled){shared_.experimentalAlignment.store(enabled);}
  void setClockCorrection(bool enabled){shared_.clockCorrection.store(enabled);}
  unsigned correctedPeers() const { return shared_.correctedPeers.load(); }
+ unsigned synchronizedPeers() const { return shared_.synchronizedPeers.load(); }
+ int bestPeerRttUs() const { return shared_.bestPeerRttUs.load(); }
  bool captureClockLocked() const { return shared_.captureClockLocked.load(); }
  int captureRatePpm() const { return shared_.captureRatePpm.load(); }
  bool joined() const{return shared_.joined.load();} bool audioReady()const{return shared_.audioReady.load();}

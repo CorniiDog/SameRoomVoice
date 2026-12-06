@@ -37,3 +37,6 @@ The aligner uses four-tap cubic Lagrange interpolation of reference[n-delay]; in
 ### Native Windows endpoint
 
 The application now opens only its verified native render endpoint, processes mono Float32 internally, and outputs stereo PCM32 to the experimental WaveRT driver. Read `drivers/windows/virtual_microphone/README.md` and `packaging/windows/DEV-TESTING.md` for build, install and safety gates. The WDK compilation passed; kernel runtime is unverified.
+
+
+Current timing revision: local capture/deadlines and network liveness use steady time. A 1 Hz encrypted four-timestamp exchange estimates each peer's monotonic offset and scale; remote audio timestamps remain in source coordinates. The legacy wall-clock reference selector is superseded. Existing UTC cryptographic epochs remain unchanged. Hardware capture positions and joint acoustic/rate correction are still research/verification gates.

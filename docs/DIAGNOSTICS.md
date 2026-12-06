@@ -17,3 +17,7 @@ The driverless mode does not expose audio to Discord. The final product still re
 ## Experimental microphone clock correction
 
 On updated clients, leave experimental acoustic delay alignment off, enable **Experimental microphone clock correction**, and allow at least 20–60 seconds of continuous capture and room connection before recording. The diagnostic panel shows local estimated ppm and the number of peers whose current references were resampled. Acquisition may take longer or remain unlocked under variable buffering. Compare baseline and corrected WAVs in the same room, including long sessions, peer-only speech, simultaneous speech and disconnect/reconnect. Legacy clients remain compatible but cannot provide clock observations. This corrects estimated relative sample-rate drift only; initial acoustic delay and clock offsets are separate. Do not assume corrected peer count is evidence of improved speech quality.
+
+## Peer clock synchronization
+
+Use the same updated build on both PCs. Connected peers exchange encrypted monotonic probes approximately once per second. The panel shows synchronized peer count and best measured RTT. No Windows clock changes or external time service are performed. A peer without a current clock model is not used for cancellation; local passthrough remains available. The existing UTC-based cryptographic epoch must still be compatible on both PCs. Do not intentionally change your daily-use system clock; portable tests exercise arbitrary counter offsets. Check connection, sync count and audio capture before recording.
