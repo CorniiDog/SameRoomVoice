@@ -113,8 +113,12 @@ int main(){try{alignmentRegression();gccPhatRegression();timelineRegression();re
  std::mt19937 rng(12);std::uniform_real_distribution<float> rand(-.5f,.5f);double before=0,after=0;for(int k=0;k<150;k++){for(int i=0;i<blockSize;i++){ref[i]=rand(rng);x[i]=ref[i]*.25f;}p->process(x,std::span(&r,1),y);if(k>100)for(int i=0;i<blockSize;i++){before+=x[i]*x[i];after+=y[i]*y[i];}}CHECK(after<before*.03);p->process(x,{},y);CHECK(x==y);std::cout<<"NLMS synthetic attenuation: "<<10*log10(before/after)<<" dB\n";
  SpscQueue<int,8> q;for(int i=0;i<7;i++)CHECK(q.push(i));CHECK(!q.push(7));int n;for(int i=0;i<7;i++){CHECK(q.pop(n));CHECK(n==i);}CHECK(!q.pop(n));std::jthread producer([&]{for(int i=0;i<100000;i++)while(!q.push(i))std::this_thread::yield();});for(int i=0;i<100000;i++){while(!q.pop(n))std::this_thread::yield();CHECK(n==i);}producer.join();
  auto code=generateRoomCode();RoomCipher a(code),b(code),wrong(generateRoomCode());auto id=randomSession();std::vector<uint8_t> data{1,2,3,4};auto bytes=a.seal(id,3,100,data);Packet packet;CHECK(b.open(bytes,100,packet));CHECK(packet.payload==data&&packet.session==id&&packet.sequence==3);CHECK(b.open(bytes,101,packet));
- // Coarse UTC admission is symmetric and inclusive at 48 hours.
- static_assert(epochTolerance==2880);
+ // Hourly key epochs, symmetric coarse UTC admission at +/-24 epochs.
+ static_assert(epochSeconds==3600 && epochTolerance==24);
+ const auto rolled=a.seal(id,8,101,data);
+ CHECK(b.open(rolled,100,packet));CHECK(packet.epoch==101 && packet.sequence==8);
+ ReplayWindow rollover;
+ CHECK(rollover.accept(3));CHECK(rollover.accept(8));CHECK(!rollover.accept(3));
  const std::uint64_t center=100000;
  const auto old=a.seal(id,4,center-epochTolerance,data);
  const auto future=a.seal(id,5,center+epochTolerance,data);

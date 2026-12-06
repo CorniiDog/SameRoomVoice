@@ -467,7 +467,7 @@ public:
                 Packet packet;
                 const auto raw=std::span(reinterpret_cast<const std::uint8_t*>(datagram.constData()),
                                          static_cast<std::size_t>(datagram.size()));
-                // Allow +/-48 hours of UTC epoch skew. This is only an
+                // Allow +/-24 hourly UTC epochs of skew. This is only an
                 // authentication admission bound; liveness and audio freshness
                 // require the independent monotonic challenge and age checks.
                 if (!cipher->open(raw, currentEpoch(), packet)) { ++s.invalid; continue; }

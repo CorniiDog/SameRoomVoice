@@ -11,8 +11,8 @@ struct Packet { std::uint64_t session=0; std::uint32_t sequence=0; std::uint64_t
 std::string generateRoomCode();
 std::uint64_t randomSession();
 // UTC is only a coarse cryptographic admission bound, not an audio clock.
-inline constexpr std::uint64_t epochSeconds = 60;
-inline constexpr std::uint64_t epochTolerance = 48ULL * 60 * 60 / epochSeconds;
+inline constexpr std::uint64_t epochSeconds = 60ULL * 60;
+inline constexpr std::uint64_t epochTolerance = 24ULL * 60 * 60 / epochSeconds;
 std::uint64_t currentEpoch();
 class RoomCipher {
  std::array<unsigned char,32> master_{};
