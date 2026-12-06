@@ -23,7 +23,15 @@ QAudioDevice findInput(const QByteArray& id) {
 
 constexpr auto missingDriverMessage =
     "The native SameRoomVoice audio endpoints could not be verified. "
-    "Install or repair the signed SameRoomVoice driver. No other playback device will be used.";
+    "Install or repair the signed SameRoomVoice driver, or choose VB-CABLE.";
+constexpr auto missingCableMessage =
+    "A unique base VB-CABLE playback and recording pair could not be verified. "
+    "Install VB-CABLE from VB-Audio separately, enable its endpoints, or choose Internal. "
+    "No other playback device will be used.";
+
+NativeEndpoints endpointsFor(bool vbCable) {
+    return vbCable ? findVbCableEndpoints() : findNativeEndpoints();
+}
 }
 
 void Tray::restore() {
@@ -41,23 +49,31 @@ void Tray::restore() {
     settings_.remove("cable");
     settings_.remove("virtualMic");
     physical_ = findInput(settings_.value("physical").toByteArray());
-    const auto native = findNativeEndpoints();
+    vbCable_ = settings_.value("audioBackend", "internal").toString() == "vbcable";
+    const auto native = endpointsFor(vbCable_);
     if (native.available()) {
         renderEndpoint_ = native.render;
         virtualMic_ = native.capture;
     } else {
-        notice_ = missingDriverMessage;
+        notice_ = vbCable_ ? missingCableMessage : missingDriverMessage;
     }
     if (!physical_.isNull() && native.available()) {
+        if (vbCable_) {
+            QString detail;
+            if (!restoreDefaultCapture(detail, true)) {
+                notice_ = detail;
+                return;
+            }
+        }
         autoJoin_ = startup_->isChecked() && !room_->text().isEmpty();
-        pendingAudioRequest_ = engine_.configureAudio(physical_, renderEndpoint_);
+        pendingAudioRequest_ = engine_.configureAudio(physical_, renderEndpoint_, false, vbCable_);
     } else {
         QString detail;
         if (!restoreDefaultCapture(detail)) notice_ += " " + detail;
     }
 }
 
-void Tray::applyAudio(const QAudioDevice& input) {
+void Tray::applyAudio(const QAudioDevice& input, bool vbCable) {
     if (diagnostics_) {
         if (recording_ || comparisonPending_ || input.isNull() || !isExternalCaptureEndpoint(input.id())) return;
         physical_ = input;
@@ -66,9 +82,9 @@ void Tray::applyAudio(const QAudioDevice& input) {
         refresh();
         return;
     }
-    const auto native = findNativeEndpoints();
+    const auto native = endpointsFor(vbCable);
     if (!native.available()) {
-        QMessageBox::warning(&panel_, "Audio setup", missingDriverMessage);
+        QMessageBox::warning(&panel_, "Audio setup", vbCable ? missingCableMessage : missingDriverMessage);
         return;
     }
     if (input.isNull() || !isExternalCaptureEndpoint(input.id())) {
@@ -76,13 +92,22 @@ void Tray::applyAudio(const QAudioDevice& input) {
         return;
     }
 
+    // VB-CABLE never takes ownership of system recording defaults.
+    if (vbCable) {
+        QString detail;
+        if (!restoreDefaultCapture(detail, true)) {
+            QMessageBox::warning(&panel_, "Recording defaults", detail);
+            return;
+        }
+    }
+    vbCable_ = vbCable;
     physical_ = input;
     renderEndpoint_ = native.render;
     virtualMic_ = native.capture;
-    changeDefaults_ = true;
+    changeDefaults_ = !vbCable_;
     autoJoin_ = false;
-    pendingAudioRequest_ = engine_.configureAudio(physical_, renderEndpoint_);
-    notice_ = "Opening native microphone transport...";
+    pendingAudioRequest_ = engine_.configureAudio(physical_, renderEndpoint_, false, vbCable_);
+    notice_ = vbCable_ ? "Opening VB-CABLE transport..." : "Opening native microphone transport...";
     refresh();
 }
 
@@ -101,14 +126,18 @@ void Tray::handleAudioConfigured(quint64 request, bool success) {
     if (!previouslyReady_) {
         QString recovery;
         restoreDefaultCapture(recovery);
-        notice_ = "Native audio failed. " + recovery;
+        notice_ = "Virtual audio failed. " + recovery;
         refresh();
         return;
     }
     settings_.setValue("physical", physical_.id());
+    settings_.setValue("audioBackend", vbCable_ ? "vbcable" : "internal");
     QString detail;
-    const bool configured = change ? configureDefaultCapture(virtualMic_.id(), detail)
-                                   : resumeDefaultCapture(virtualMic_.id(), detail);
+    const bool configured = vbCable_ ? true :
+        (change ? configureDefaultCapture(virtualMic_.id(), detail)
+                : resumeDefaultCapture(virtualMic_.id(), detail));
+    if (vbCable_) detail = "VB-CABLE ready. Select " + virtualMic_.description() +
+        " in Discord or your voice application. Windows defaults are unchanged.";
     if (join && !requested_ && startup_->isChecked()) toggle();
     notice_ = detail;
     if (!configured && change) {
@@ -137,42 +166,18 @@ void Tray::checkAudioFailure() {
 }
 
 void Tray::setupAudio(bool manual) {
-    if (recording_ || comparisonPending_) return;
-    const auto native = diagnostics_ ? NativeEndpoints{} : findNativeEndpoints();
-    if (!diagnostics_ && !native.available()) {
-        QMessageBox::warning(&panel_, "Audio setup", missingDriverMessage);
-        return;
-    }
-    if (!manual) {
-        QDialog dialog(&panel_);
-        dialog.setWindowTitle("SameRoomVoice - Audio setup");
-        QVBoxLayout layout(&dialog);
-        QLabel prompt("Use the current microphone or select one manually.");
-        QPushButton automatic("Auto configure");
-        QPushButton choose("Configure manually");
-        layout.addWidget(&prompt);
-        layout.addWidget(&automatic);
-        layout.addWidget(&choose);
-        connect(&automatic, &QPushButton::clicked, &dialog, [&] { dialog.done(1); });
-        connect(&choose, &QPushButton::clicked, &dialog, [&] { dialog.done(2); });
-        const int result = dialog.exec();
-        if (result == 0) {
-            return;
-        }
-        if (result == 1) {
-            auto input = QMediaDevices::defaultAudioInput();
-            if (!isExternalCaptureEndpoint(input.id())) {
-                input = physical_;
-            }
-            if (!input.isNull() && isExternalCaptureEndpoint(input.id())) {
-                applyAudio(input);
-                return;
-            }
-        }
-    }
+    Q_UNUSED(manual);
+    if (recording_ || comparisonPending_ || pendingAudioRequest_) return;
     QDialog dialog(&panel_);
-    dialog.setWindowTitle("SameRoomVoice - Select microphone");
+    dialog.setWindowTitle("SameRoomVoice - Audio configuration");
     QFormLayout layout(&dialog);
+    QComboBox backend;
+    if (!diagnostics_) {
+        backend.addItem("Internal (SameRoomVoice virtual microphone)", false);
+        backend.addItem("VB-CABLE (installed separately)", true);
+        backend.setCurrentIndex(vbCable_ ? 1 : 0);
+        layout.addRow("Output backend", &backend);
+    }
     QComboBox microphones;
     QList<QAudioDevice> inputs;
     const auto preferred = physical_.isNull() ? QMediaDevices::defaultAudioInput() : physical_;
@@ -187,17 +192,28 @@ void Tray::setupAudio(bool manual) {
         }
     }
     layout.addRow("Microphone", &microphones);
-    QLabel hint(diagnostics_ ? "No output device will be opened and recording defaults are unchanged." : "The native SameRoomVoice recording and playback endpoints are selected automatically.");
+    QLabel hint;
     hint.setWordWrap(true);
     layout.addRow(&hint);
     QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons.button(QDialogButtonBox::Ok)->setText("Select");
-    buttons.button(QDialogButtonBox::Ok)->setEnabled(!inputs.empty());
+    auto updateAvailability = [&] {
+        const bool cable = !diagnostics_ && backend.currentData().toBool();
+        const bool available = diagnostics_ || endpointsFor(cable).available();
+        hint.setText(diagnostics_ ? "No output device will be opened and recording defaults are unchanged." :
+            cable ? (available ? "Select CABLE Output in Discord. Windows recording defaults are unchanged."
+                               : missingCableMessage)
+                  : (available ? "Internal endpoints selected automatically; recording defaults are configured."
+                               : missingDriverMessage));
+        buttons.button(QDialogButtonBox::Ok)->setEnabled(!inputs.empty() && available);
+    };
+    connect(&backend, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateAvailability(); });
+    updateAvailability();
     layout.addRow(&buttons);
     connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() == QDialog::Accepted && microphones.currentIndex() >= 0) {
-        applyAudio(inputs.at(microphones.currentIndex()));
+        applyAudio(inputs.at(microphones.currentIndex()), !diagnostics_ && backend.currentData().toBool());
     }
 }
 } // namespace srv

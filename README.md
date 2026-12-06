@@ -1,6 +1,15 @@
 # SameRoomVoice 0.1.0 — engineering prototype
 
-Hostless C++20/Qt6 cooperative microphone isolation for trusted LAN rooms. The app exchanges encrypted PCM references, applies a conservative NLMS filter with optional experimental GCC-PHAT delay tracking, and routes processed audio to its own native Windows virtual microphone. The product owns its native virtual audio endpoints and does not install, discover, or route through any third-party virtual cable.
+Hostless C++20/Qt6 cooperative microphone isolation for trusted LAN rooms. The app exchanges encrypted PCM references, applies a conservative NLMS filter with optional experimental GCC-PHAT delay tracking, and routes processed audio to its own native Windows virtual microphone. The native virtual microphone remains the default and required product milestone. Optionally route through an independently installed base VB-CABLE for testing without the SRV kernel driver.
+
+## Optional VB-CABLE backend (Windows)
+
+1. Install the base [VB-CABLE](https://vb-audio.com/Cable/) separately using the vendor's instructions. SRV does not distribute or install it.
+2. Extract the desktop build and launch SameRoomVoice.exe normally (not with --diagnostics). Open Audio configuration, select your physical microphone and **VB-CABLE (installed separately)** under Output backend.
+3. Select **CABLE Output (VB-Audio Virtual Cable)** as the microphone in Discord or your voice app. Keep your speakers/headphones as the playback device. Do not send other application playback to CABLE Input.
+4. To return to the native transport, select **Internal** in Audio configuration after installing the native driver.
+
+The backend choice is saved after successful stream startup. VB-CABLE uses a verified unique base cable pair, negotiates 48 kHz stereo/mono PCM32, Float32 or PCM16 and does not change Windows recording defaults. Missing/ambiguous endpoints fail closed; no speaker fallback. Cable A/B/C/D are not supported. Windows runtime testing is pending; the cable's buffering and shared use can affect latency and audio quality.
 
 ## Native Windows testing without a driver
 

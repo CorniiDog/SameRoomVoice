@@ -87,7 +87,11 @@ if(engine_.invalid())warning+="\nSome packets failed authentication or timing va
     setup_->setEnabled(!recording_ && !comparisonPending_);
 } else {
     const bool configured = !virtualMic_.isNull() && isDefaultCapture(virtualMic_.id());
-    audioStatus_->setText(engine_.audioReady() ? (configured ? "Virtual microphone configured." :
-        "Audio active; virtual recording endpoint is not verified as default.") : "Audio not configured or device unavailable.");
+    setup_->setEnabled(!pendingAudioRequest_);
+    audioStatus_->setText(engine_.audioReady() ? (vbCable_
+        ? "VB-CABLE active. Select CABLE Output in your voice app."
+        : (configured ? "Internal virtual microphone configured." :
+           "Internal audio active; virtual recording endpoint is not verified as default."))
+        : "Audio not configured or device unavailable.");
 }tray_.setIcon(statusIcon(!engine_.audioReady()?QColor("#d25d5d"):!requested_?QColor("#999999"):joined&&peers>0?QColor("#55b886"):QColor("#e3b852")));tray_.setToolTip(status_->text());}
 }

@@ -17,7 +17,7 @@
 namespace {
 using Microsoft::WRL::ComPtr;
 
-enum class Ownership { Unknown, External, SameRoomVoice };
+enum class Ownership { Unknown, External, SameRoomVoice, VbCable, OtherVbCable };
 
 struct ComScope {
     HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -94,7 +94,19 @@ Ownership classify(const QByteArray& endpointId, EDataFlow requiredFlow) {
                 if (end == ids.begin() + length) {
                     return Ownership::Unknown;
                 }
-                if (_wcsicmp(ids.data() + start, L"ROOT\\SAMEROOMVOICE") == 0) {
+                // VB-CABLE's media hardware ID is independent of user-editable endpoint names.
+                const auto* hardwareId = ids.data() + start;
+                if (_wcsicmp(hardwareId, L"VBAudioVACWDM") == 0 ||
+                    _wcsicmp(hardwareId, L"ROOT\\VBAudioVACWDM") == 0) {
+                    return Ownership::VbCable;
+                }
+                for (const auto* id : {L"VBAudioVACAWDM", L"VBAudioVACBWDM",
+                                       L"VBAudioVACCWDM", L"VBAudioVACDWDM"}) {
+                    if (_wcsicmp(hardwareId, id) == 0) return Ownership::OtherVbCable;
+                    const auto rootId = std::wstring(L"ROOT\\") + id;
+                    if (_wcsicmp(hardwareId, rootId.c_str()) == 0) return Ownership::OtherVbCable;
+                }
+                if (_wcsicmp(hardwareId, L"ROOT\\SAMEROOMVOICE") == 0) {
                     std::array<wchar_t, 256> service{};
                     ULONG serviceBytes = sizeof(service);
                     ULONG serviceType = 0;
@@ -175,6 +187,31 @@ NativeEndpoints findNativeEndpoints() {
             }
             result.render = output;
         }
+    }
+#endif
+    return result.available() ? result : NativeEndpoints{};
+}
+bool isVbCableRenderEndpoint(const QByteArray& endpointId) {
+#ifdef _WIN32
+    return classify(endpointId, eRender) == Ownership::VbCable;
+#else
+    Q_UNUSED(endpointId);
+    return false;
+#endif
+}
+
+NativeEndpoints findVbCableEndpoints() {
+    NativeEndpoints result;
+#ifdef _WIN32
+    for (const auto& input : QMediaDevices::audioInputs()) {
+        if (classify(input.id(), eCapture) != Ownership::VbCable) continue;
+        if (!result.capture.isNull()) return {};
+        result.capture = input;
+    }
+    for (const auto& output : QMediaDevices::audioOutputs()) {
+        if (!isVbCableRenderEndpoint(output.id())) continue;
+        if (!result.render.isNull()) return {};
+        result.render = output;
     }
 #endif
     return result.available() ? result : NativeEndpoints{};
