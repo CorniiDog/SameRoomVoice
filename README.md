@@ -1,39 +1,97 @@
-# SameRoomVoice 0.1.0 — engineering prototype
+# SameRoomVoice
 
-Hostless C++20/Qt6 cooperative microphone isolation for trusted LAN rooms. The app exchanges encrypted PCM references, applies a conservative NLMS filter with optional experimental GCC-PHAT delay tracking, and routes processed audio to its own native Windows virtual microphone. The native virtual microphone remains the default and required product milestone. Optionally route through an independently installed base VB-CABLE for testing without the SRV kernel driver.
+**Play together in the same room without everyone hearing your voice twice.**
 
-## Optional VB-CABLE backend (Windows)
+SameRoomVoice is a Windows application designed for people who game or join voice calls on separate computers in the same room. When one person speaks, nearby microphones often pick up the same voice, creating an echo for everyone else in the call.
 
-1. Install the base [VB-CABLE](https://vb-audio.com/Cable/) separately using the vendor's instructions. SRV does not distribute or install it.
-2. Extract the desktop build and launch SameRoomVoice.exe normally (not with --diagnostics). Open Audio configuration, select your physical microphone and **VB-CABLE (installed separately)** under Output backend.
-3. Select **CABLE Output (VB-Audio Virtual Cable)** as the microphone in Discord or your voice app. Keep your speakers/headphones as the playback device. Do not send other application playback to CABLE Input.
-4. To return to the native transport, select **Internal** in Audio configuration after installing the native driver.
+SameRoomVoice helps reduce that problem by allowing computers on the same local network to share microphone audio and work together to filter out nearby voices.
 
-The backend choice is saved after successful stream startup. VB-CABLE uses a verified unique base cable pair, negotiates 48 kHz stereo/mono PCM32, Float32 or PCM16 and does not change Windows recording defaults. Missing/ambiguous endpoints fail closed; no speaker fallback. Cable A/B/C/D are not supported. Windows runtime testing is pending; the cable's buffering and shared use can affect latency and audio quality.
+> **Development status:** v0.1.0 is an early engineering prototype. Real-room filtering quality and VB-CABLE integration still need testing. The built-in virtual microphone driver is experimental and is not ready for installation on everyday computers.
 
-## Native Windows testing without a driver
+## Features
 
-Download `SameRoomVoice-driverless-diagnostics` from the latest successful main Actions run. Extract and launch `Start-Diagnostics.cmd`. No VM, administrator rights, Secure Boot changes or virtual cable are required. Select the physical microphone, connect two PCs and record a local raw/filtered stereo comparison. See [diagnostic instructions](docs/DIAGNOSTICS.md). This is not a virtual microphone yet.
+- Designed to reduce other room participants' voices in your microphone while preserving your own.
+- Works over your local network with encrypted microphone sharing.
+- No account, cloud server, or designated host required.
+- Join or leave a room using a shared room code.
+- Choose between VB-CABLE and the built-in virtual microphone.
+- Runs in the Windows system tray.
 
-## Development testing (kernel driver only)
+## Getting started
 
-**Experimental kernel driver. Use only an isolated snapshot-backed Windows 11 x64 test VM.** The WDK build and INF validation have passed. Actual native installation, endpoint streaming, default switching and audio quality remain unverified. Download the separately marked `SameRoomVoice-DEV-TEST-VM-only` artifact only after a successful full workflow. Each development package uses a fresh ten-year self-signed test certificate; the private key is deleted after packaging. This does not authorize kernel loading under normal Secure Boot, and the GitHub artifact still expires after seven days. Follow [the VM test-signing and installation guide](packaging/windows/DEV-TESTING.md). The ordinary desktop ZIP is not a complete installation.
+Each person needs a Windows PC, a microphone, and a connection to the same local network. Use the same version of SameRoomVoice on every computer.
 
-1. Install the test-signed native package in the disposable VM according to the guide.
-2. Launch SRV and select the physical microphone. The app verifies its own paired endpoints and changes the recording defaults after audio opens. Windows Sound settings are the fallback; Discord/OBS can select a specific device.
-3. Generate a room code, share only with trusted participants and connect each test machine. Zero peers is normal. Use Disconnect or exit to stop raw microphone sharing. Discord mute does not stop SRV sharing.
-4. Test one speaker at a time, then overlap and compare with the diagnostic bypass. Enable Experimental delay alignment only for a separate A/B run; its generated-speech benchmark regressed. Report residual speech, local distortion, latency, dropped frames and recovery. Avoid using real private speech as stored test data.
-5. Uninstall in Windows Installed apps, or restore the VM snapshot.
+### 1. Download
 
-## Build
+Open [GitHub Actions](https://github.com/CorniiDog/SameRoomVoice/actions/workflows/windows.yml), select a successful build from the `main` branch that includes VB-CABLE support, and download the `SameRoomVoice-driverless-diagnostics` artifact from the Artifacts section. Despite its name, the archive also contains the normal desktop executable. Extract the ZIP before launching it.
 
-Install Visual Studio 2022, Qt 6.8 MSVC x64 (Multimedia), CMake, OpenSSL via vcpkg. From a Windows PowerShell terminal:
+### 2. Set up your microphone
+
+For testing on a regular Windows PC, use **VB-CABLE**:
+
+1. Install the standard [VB-CABLE](https://vb-audio.com/Cable/) using its official installer.
+2. Open `SameRoomVoice.exe`.
+3. Open **Audio configuration** and select your physical microphone.
+4. Under **Output backend**, choose **VB-CABLE (installed separately)** and confirm.
+5. In Discord or your other voice application, set the microphone to **CABLE Output (VB-Audio Virtual Cable)**.
+6. Keep your normal speakers or headphones as your playback device. Do not route other applications' playback to CABLE Input.
+
+SameRoomVoice remembers your selection after audio starts successfully. VB-CABLE does not require the experimental SameRoomVoice driver or changes to Windows recording defaults. Only the standard VB-CABLE device is supported; Cable A/B/C/D are not supported.
+
+### 3. Connect your computers
+
+1. On one computer, generate a room code.
+2. Share the code with the other people in your room.
+3. Enter the same code on each computer and click **Connect**.
+4. Join your voice call as usual.
+
+You do not need to keep the computer that generated the code online. Any participant can disconnect at any time.
+
+## How it works
+
+Each computer captures its own microphone and shares audio with the other computers in the room. SameRoomVoice compares these signals to estimate which sounds came from other participants and reduce them before sending the cleaned audio to your voice application.
+
+```mermaid
+flowchart LR
+    A[Your microphone] --> B[SameRoomVoice]
+    C[Nearby computers] <-->|Encrypted local network| B
+    B --> D[Virtual microphone]
+    D --> E[Discord or voice app]
+```
+
+**Privacy:** room participants receive your raw microphone audio while connected, even if you mute yourself in Discord. Only share room codes with people you trust. Click **Disconnect** or exit SameRoomVoice to stop sharing.
+
+## Audio output options
+
+| Option | Purpose | Requirements |
+| --- | --- | --- |
+| VB-CABLE | Test with Discord or another voice application on a normal Windows PC | Separately installed VB-CABLE; runtime testing pending |
+| Internal | SameRoomVoice's own virtual microphone (default backend) | Experimental native driver; isolated test VM only |
+| Diagnostics | Compare original and filtered audio without a virtual microphone | No virtual driver or administrator access required |
+
+To use diagnostics, launch `Start-Diagnostics.cmd` from the extracted desktop archive. You can connect computers and record a local WAV comparison, but diagnostics does not provide a microphone to Discord. See the [diagnostics guide](docs/DIAGNOSTICS.md).
+
+**Native driver developers:** use only an isolated snapshot-backed Windows 11 x64 VM. The native driver has compiled successfully, but installation, streaming, default-device handling and audio quality still need runtime validation. The `SameRoomVoice-DEV-TEST-VM-only` package is test-signed, not production-signed. Follow the [VM testing guide](packaging/windows/DEV-TESTING.md). Do not change security settings on your regular PC.
+
+## Current limitations
+
+- Filtering may not remove every nearby voice and can also affect your own voice.
+- The current audio processing adds a 40 ms scheduling delay before other audio latency. The long-term goal is less than 30 ms total added latency.
+- The implementation currently supports up to eight simultaneous filter references and buffers up to 64 peer streams.
+- Experimental synchronization options are off by default. Physical microphone, LAN, and long-duration testing are still required.
+- The native driver is not production-signed, and normal installation and upgrade safety are not yet fully validated.
+
+## For developers
+
+SameRoomVoice uses C++20, Qt 6, OpenSSL and Windows audio APIs. The filtering and networking core can be tested without a Windows audio device.
+
+**Windows build:** install Visual Studio 2022, Qt 6.8 MSVC x64 with Multimedia, CMake and OpenSSL through vcpkg. Run from PowerShell:
 
 ```powershell
 .\tools\build-windows.ps1 -QtDir 'C:\Qt\6.8.3\msvc2022_64'
 ```
 
-Portable core:
+**Portable core and tests:**
 
 ```sh
 cmake -S . -B build -DSRV_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release
@@ -41,32 +99,18 @@ cmake --build build --config Release --parallel
 ctest --test-dir build --build-config Release --output-on-failure
 ```
 
-The GitHub Actions workflow compiles the desktop, tests the portable algorithms, builds the pinned WDK overlay, exercises the installer with an inert fixture, and creates a separate development test-signed package on main pushes or manual dispatches. Pull requests still run desktop/driver compilation and installer lifecycle tests; signing is skipped unless manually dispatched. The first cache-populating build may still be slow. A successful build does not establish kernel runtime quality. See [actual test results](docs/TEST_RESULTS.md).
+### Technical documentation
 
-## Directory map
+| Document | Contents |
+| --- | --- |
+| [Architecture](docs/ARCHITECTURE.md) | Audio processing, synchronization, networking and design |
+| [Network protocol](docs/PROTOCOL.md) | Encryption, room discovery and peer timing |
+| [Test results](docs/TEST_RESULTS.md) | Recorded build and test evidence |
+| [VB-CABLE testing](docs/VBCABLE-TESTING.md) | Backend acceptance tests |
+| [Native driver](drivers/windows/virtual_microphone/README.md) | Driver design and signing requirements |
+| [Windows packaging](packaging/windows/README.md) | Installer and removal behavior |
+| [Development roadmap](AGENTS.md) | Engineering requirements, milestones and outstanding work |
+| [GitHub Actions](.github/workflows/windows.yml) | Build, test and packaging automation |
+| [Native VM workflow](.github/workflows/native-vm.yml) | Isolated native driver runtime tests |
 
-```
-src/app/          Qt tray, audio/network worker and orchestration
-src/audio/        PCM boundary conversion
-src/dsp/          Replaceable cancellation and synchronization algorithms
-src/network/      Bounded reference timeline
-src/protocol/     Authenticated wire protocol
-src/platform/     Windows endpoint identity, defaults and DPAPI
-drivers/windows/  Native WaveRT overlay and PCM transport
-packaging/windows/ Installer, helper, signing, VM tests
-tests/            Core, DSP, driver, platform and installer regressions
-tools/            WAV and speech probes, build utilities
-docs/             Architecture, protocol and verification evidence
-```
-
-## Limitations
-
-The fixed 40 ms scheduler exceeds the long-term 30 ms target alone. Frame-level wall-clock matching and bounded fractional correction do not solve independent clock drift by themselves. An opt-in delivered-sample clock estimator and continuous-phase per-peer resampler are implemented; simulated regression and physical-room validation remain pending. It preserves legacy SRV1 audio interoperability and is independent of the experimental acoustic-delay toggle. NLMS calibration remains conservative, and reference contamination may suppress the wanted speaker. At most 8 simultaneous filters and 64 buffered peers are selected by the current implementation. Hardware and LAN tests remain essential. Native driver runtime, driver-changing upgrade rollback, multi-user default restoration and production signing remain outstanding. See `AGENTS.md` for acceptance gates.
-
-### Artifact retention
-
-Trusted `main` builds automatically prune older SameRoomVoice artifacts before compilation, retaining the newest successful main installer until its replacement is uploaded. On successful packaging, the consumed intermediate artifacts and previous installer are deleted. Failed runs retain inputs for retries for one day, unless the next main run prunes them. PRs compile and test without uploading packages. Dependency caches, unrelated artifacts and workflow logs are not deleted. GitHub billing updates may lag behind artifact deletion.
-
-Peer timing now uses encrypted monotonic clock probes and a per-peer affine clock model; audio capture grids, local deadlines and peer expiry are independent of OS calendar synchronization. Use matching current builds on all PCs (payload revision 2). UTC authentication uses hourly epochs and tolerates approximately ±24 hours of skew (hour-boundary quantization applies); the timing layer does not modify the OS clock. See [protocol](docs/PROTOCOL.md) and [diagnostics](docs/DIAGNOSTICS.md). Windows CI and physical testing of this revision remain pending.
-
-Native-driver runtime validation is now a separate experimental [disposable VM workflow](.github/workflows/native-vm.yml). It tests installed render-to-capture PCM in a QEMU evaluation guest, independently of the ordinary CI build. See [development testing](packaging/windows/DEV-TESTING.md) for limitations. No runtime pass is claimed until the guest reports one.
+GitHub Actions builds and tests the project. A successful compile does not establish real-world audio or driver safety. Downloadable artifacts are temporary; successful main builds prune superseded packages (see the [cleanup policy implementation](tools/cleanup-action-artifacts.py)).
