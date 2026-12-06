@@ -82,6 +82,44 @@ void testResampling(double ratio) {
     std::cout << "60-second resampling error reduction, ratio " << ratio << ": " << improvement << " dB\n";
 }
 
+// End-to-end rate estimation and phase advancement use distinct physical
+// clocks and source-local monotonic epochs, with jitter and missing anchors.
+void testEstimatedPhase() {
+    CaptureClock local, peer;
+    constexpr double localRate = 48004, peerRate = 47996;
+    for (unsigned i = 0; i < 120; ++i) {
+        const int jitter = static_cast<int>((i*7919)%1001)-500;
+        auto a = observation(i, localRate, jitter);
+        auto b = observation(i, peerRate, -jitter);
+        b.observedUs += 500000000;
+        local.observe(a);
+        if (i % 7 != 2) peer.observe(b);
+    }
+    require(local.locked() && peer.locked(), "estimated phase clocks did not lock");
+    const double ratio = peer.rateHz()/local.rateHz();
+    const double ideal = peerRate/localRate;
+    require(std::abs(ratio-ideal)*1e6 < 20, "estimated rate mismatch");
+    DriftResampler r;
+    constexpr std::uint64_t start = 4*blockSize;
+    require(r.start(start, ratio), "estimated ratio start");
+    constexpr unsigned blocks = 6000;
+    std::uint64_t next = 0;
+    Samples out{};
+    for (unsigned i = 0; i < blocks; ++i) {
+        while (next <= r.position()+3*blockSize) {
+            r.insert(next, source(next));
+            next += blockSize;
+        }
+        require(r.process(ratio, out), "estimated phase output missing");
+    }
+    const double target = start + blocks*blockSize*ideal;
+    const double baselineError = std::abs(start+blocks*blockSize-target);
+    const double correctedError = std::abs(r.position()-target);
+    require(correctedError < baselineError*0.12, "estimated rate did not reduce drift");
+    std::cout << "60-second estimated phase error: " << correctedError
+              << " samples (uncorrected " << baselineError << ")\n";
+}
+
 void testGap() {
     DriftResampler r;
     require(r.insert(0, source(0)) && r.insert(480, source(480)), "insert frames");
@@ -106,6 +144,7 @@ int main() {
         testClock();
         testResampling(47998.0/48002.0);
         testResampling(48006.0/47994.0);
+        testEstimatedPhase();
         testGap();
         std::cout << "PASS: clock estimation, continuous phase, bounded gaps and resets\n";
     } catch (const std::exception& e) {
