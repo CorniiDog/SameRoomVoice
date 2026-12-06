@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QLockFile>
 #include <QStandardPaths>
+#include <memory>
 #include "platform/WindowsSetup.hpp"
 
 #include "app/Tray.hpp"
@@ -35,6 +36,8 @@ int main(int argc, char** argv) {
 
     const bool startInTray = app.arguments().contains("--startup");
     const bool diagnostics = app.arguments().contains("--diagnostics");
-    srv::Tray tray(startInTray, diagnostics);
+    // Engine owns large preallocated audio queues. Keep them off the Windows
+    // executable thread stack, particularly with paired diagnostic frames.
+    auto tray = std::make_unique<srv::Tray>(startInTray, diagnostics);
     return app.exec();
 }

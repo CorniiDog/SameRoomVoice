@@ -61,6 +61,7 @@ class AudioWorker final : public QObject {
     std::unique_ptr<QSaveFile> recording;
     unsigned recordedBlocks = 0;
     std::int64_t lastRecordedTime = 0;
+    std::int64_t recordingStartUs = 0;
 
     template<class Buffer>
     bool writeRecording(const Buffer& data) {
@@ -102,6 +103,7 @@ public:
         recording = std::make_unique<QSaveFile>(path);
         recordedBlocks = 0;
         lastRecordedTime = 0;
+        recordingStartUs = nowUs();
         if (!recording->open(QIODevice::WriteOnly) ||
             !writeRecording(ComparisonWav::header(0))) {
             failRecording("Could not open the selected WAV file.");
@@ -207,7 +209,8 @@ public:
         ProcessedFrame frame;
         while (s.output.pop(frame)) {
             if (diagnosticMode) {
-                if (recording) {
+                if (recording && frame.timeUs >= recordingStartUs) {
+                    // Exclude queued microphone blocks from before recording consent.
                     // Do not silently concatenate discontinuous audio in a measurement.
                     if (lastRecordedTime && frame.timeUs != lastRecordedTime + 10000) {
                         failRecording("Audio discontinuity; comparison discarded. Retry after audio stabilizes.");
