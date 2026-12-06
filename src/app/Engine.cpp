@@ -281,6 +281,7 @@ class NetworkWorker final : public QObject {
     struct Seen {
         ReplayWindow replay;
         std::int64_t last = 0, lastReply = 0, answeredProbe = 0;
+        bool active = false;
         PeerClock clock;
     };
     std::map<std::uint64_t, Seen> seen;
@@ -299,7 +300,7 @@ public:
         for (auto& [id, peer] : seen) {
             peer.clock.reset();
             peer.answeredProbe = 0;
-            peer.last = 0;
+            peer.active = false;
         }
     }
     void stop() {
@@ -437,7 +438,7 @@ public:
                     it=seen.erase(it);
                     continue;
                 }
-                if (peer.last && now-peer.last<5000000) {
+                if (peer.active && peer.last && now-peer.last<5000000) {
                     ++count;
                     if (peer.clock.ready(now)) {
                         const auto rtt=static_cast<int>(std::lround(peer.clock.rttUs()));
@@ -485,6 +486,7 @@ public:
                     const auto t1=timestamp(bytes+1);
                     if (!t1) { ++s.invalid; continue; }
                     peer.last=receivedAt;
+                    peer.active=true;
                     reply(packet.session,t1,receivedAt,peer);
                     continue;
                 }
@@ -499,6 +501,7 @@ public:
                     if (!peer.clock.observe(frame.exchange)) { ++s.invalid; continue; }
                     peer.answeredProbe=t1;
                     peer.last=receivedAt;
+                    peer.active=true;
                     frame.syncOnly=true;
                 } else {
                     frame.clock={qFromBigEndian<quint64>(bytes+9),
@@ -514,6 +517,7 @@ public:
                     for (int i=0; i<blockSize; ++i)
                         frame.samples[i]=qFromLittleEndian<qint16>(bytes+33+i*2)/32768.f;
                     peer.last=receivedAt;
+                    peer.active=true;
                 }
                 if (!s.receive.push(frame)) ++s.dropped;
             }
@@ -598,8 +602,9 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
                 peer.last = std::chrono::steady_clock::now();
                 if (frame.syncOnly) {
                     const bool wasReady = peer.networkClock.ready(frame.exchange.t4);
-                    if (peer.networkClock.observe(frame.exchange) && !wasReady) {
-                        peer.clockCoordinatesChanged |= peer.resampler.active();
+                    if (peer.networkClock.observe(frame.exchange) && !wasReady &&
+                        peer.networkClock.ready(frame.exchange.t4)) {
+                        peer.clockCoordinatesChanged = true;
                         peer.resampler.reset();
                         peer.timeline = ReferenceTimeline{};
                         peer.synchronizer.missing();

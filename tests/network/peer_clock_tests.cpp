@@ -61,6 +61,9 @@ void testAsymmetryAndInvalid() {
     require(!clock.observe({11000000,3,2,11000100}),"negative processing accepted");
     require(!clock.observe({11000000,2,100000,11000100}),"impossible RTT accepted");
     require(!clock.observe({11000000,2,3,12000000}),"expired probe accepted");
+    auto congested=exchange(19000000,1,2000000,25000,25000);
+    require(clock.observe(congested),"valid congested measurement");
+    require(!clock.ready(congested.t4),"congested probe revived expired model");
     auto later=exchange(20000000,1,-800000000,700,700);
     require(clock.observe(later),"reacquire");
     require(std::abs(clock.toLocal(later.t2)-20000700)<1,"stale model retained");

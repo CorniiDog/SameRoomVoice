@@ -19,6 +19,7 @@ public:
     static constexpr std::int64_t maxStamp = 1LL << 50;
     static constexpr std::int64_t expiryUs = 5000000;
     static constexpr double maxRttUs = 100000;
+    static constexpr double usableRttUs = 20000;
 
     static bool validStamp(std::int64_t value) noexcept {
         return value > 0 && value <= maxStamp;
@@ -36,6 +37,9 @@ public:
 
         if (lastUpdate_ && x.t4-lastUpdate_ > expiryUs) reset();
         lastProbe_ = x.t1;
+        // A congested exchange is valid but cannot establish or refresh a
+        // usable timing model. Keep room membership independent of this gate.
+        if (rtt > usableRttUs) return true;
         lastUpdate_ = x.t4;
         const Point point{(static_cast<double>(x.t2)+x.t3)*0.5,
                           (static_cast<double>(x.t1)+x.t4)*0.5, rtt};
