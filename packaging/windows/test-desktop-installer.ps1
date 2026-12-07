@@ -23,10 +23,10 @@ Require ($LASTEXITCODE -eq 0) 'Desktop installer compilation failed'
 $exe = Join-Path $out 'Setup-SameRoomVoice.exe'
 $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-')
 try {
-    Run-Setup $exe ($args + @('/TASKS=autostart'))
+    Run-Setup $exe $args
     Require (Test-Path "$app/SameRoomVoice.exe") 'App binary missing'
     Require (Test-Path $key) 'Uninstall registration missing'
-    Require ((Get-ItemProperty $run -Name $name).$name -like '*--startup') 'Startup missing'
+    Require ((Get-ItemProperty $run -Name $name).$name -like '*--startup') 'Startup must be selected by default on clean install'
     Require (!(Test-Path "$app/driver")) 'Native driver must not be in desktop package'
     Remove-Item "$app/SameRoomVoice.exe"
     Run-Setup $exe ($args + @('/TASKS='))
@@ -40,7 +40,7 @@ try {
     Require (!(Test-Path "$app/SameRoomVoice.exe")) 'App binary remains'
     Require (!(Get-ItemProperty $run -Name $name -ErrorAction SilentlyContinue)) 'Startup remains'
     Require (!(Get-ItemProperty $settings -Name 'vbCableOwnedDevice' -ErrorAction SilentlyContinue)) 'Ownership marker remains'
-    Write-Host 'PASS: actual desktop installer, repair, startup opt-out and silent uninstall. No VB-CABLE installation/removal attempted.'
+    Write-Host 'PASS: actual desktop installer, default startup, repair, startup opt-out and silent uninstall. No VB-CABLE installation/removal attempted.'
 } finally {
     if (Test-Path $app) {
         $uninstaller = Get-ChildItem $app -Filter 'unins*.exe' | Select-Object -First 1

@@ -118,3 +118,5 @@ The native driver source is retained. Developers can manually dispatch the Windo
 | [Native VM workflow](.github/workflows/native-vm.yml) | Isolated native driver runtime tests |
 
 GitHub Actions builds and tests the project. A successful compile does not establish real-world audio or driver safety. Downloadable artifacts are temporary; successful main builds prune superseded packages (see the [cleanup policy implementation](tools/cleanup-action-artifacts.py)).
+
+The installer checks **Start SameRoomVoice when I sign in** by default on a clean installation. You can uncheck it or disable it later in Windows Startup Apps.

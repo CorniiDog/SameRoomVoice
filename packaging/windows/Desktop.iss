@@ -33,7 +33,7 @@ RestartApplications=no
 Uninstallable=yes
 
 [Tasks]
-Name: "autostart"; Description: "Start SameRoomVoice when I sign in"; Flags: unchecked
+Name: "autostart"; Description: "Start SameRoomVoice when I sign in"
 
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
