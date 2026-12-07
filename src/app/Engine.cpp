@@ -595,7 +595,7 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
             const bool ready = shared_.audioReady.load();
             const bool bypass = shared_.bypass.load();
             const bool experimentalAlignment = shared_.experimentalAlignment.load();
-            const bool correction = shared_.clockCorrection.load() && !experimentalAlignment;
+            const bool correction = shared_.clockCorrection.load();
             if (currentGeneration != generation || ready != previousReady) {
                 generation = currentGeneration;
                 if (ready != previousReady) {
@@ -759,6 +759,7 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
                             if (peer.clock.sampleIndexAt(candidate.timeUs, index) &&
                                 peer.resampler.start(index, ratio)) {
                                 coordinatesChanged = true;
+                                peer.synchronizer.missing();
                                 peer.missingCorrectedBlocks = 0;
                             }
                         }
@@ -795,6 +796,8 @@ Engine::Engine(QObject* parent):QObject(parent),audio_(new AudioWorker(shared_,t
                 std::size_t usable = 0;
                 for (std::size_t i = 0; i < count; ++i) {
                     auto& candidate = candidates[i];
+                    // Clock-corrected frames use the continuous resampler coordinates.
+                    // Acoustic alignment is a fallback for peers not yet corrected.
                     if (!experimentalAlignment || candidate.clockCorrected) {
                         aligned[usable] = candidate.frame.samples;
                         references[usable] = {candidate.id, &aligned[usable]};

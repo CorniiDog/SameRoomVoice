@@ -92,6 +92,34 @@ jobs:
           arch: win64_msvc2022_64
           modules: qtmultimedia
           cache: true
+      - name: Inspect official VB-CABLE package signature (no execution)
+        continue-on-error: true
+        if: "!inputs.native_lab"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP ('srv-vb-audit-' + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          try {
+            $zip = Join-Path $dir 'vendor.zip'
+            Invoke-WebRequest -Uri 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip' -OutFile $zip -MaximumRedirection 0 -TimeoutSec 30
+            if ((Get-Item $zip).Length -gt 8MB -or (Get-FileHash $zip -Algorithm SHA256).Hash -ne 'bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90') {
+              throw 'Vendor archive does not match pin; no extraction.'
+            }
+            Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $dir 'payload')
+            $setup = Join-Path $dir 'payload/VBCABLE_Setup_x64.exe'
+            $sig = Get-AuthenticodeSignature -LiteralPath $setup
+            Write-Host "Setup SHA256: $((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash)"
+            Write-Host "Signature status: $($sig.Status) / $($sig.StatusMessage)"
+            if ($sig.SignerCertificate) {
+              Write-Host "Signer subject: $($sig.SignerCertificate.Subject)"
+              Write-Host "Signer thumbprint: $($sig.SignerCertificate.Thumbprint)"
+              Write-Host "Signer simple name: $($sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false))"
+            }
+            if ($sig.Status -ne 'Valid') { throw 'Vendor executable did not pass Windows signature verification.' }
+          } finally {
+            Remove-Item -LiteralPath $dir -Recurse -Force
+          }
       - name: Configure and build
         shell: pwsh
         run: |
