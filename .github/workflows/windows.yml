@@ -2,6 +2,11 @@ name: Temporary cable root cause diagnostics
 on:
   push:
     branches: ['temp/vbcable-root-cause']
+    paths-ignore:
+      - '.github/workflows/windows.yml'
+      - '.github/workflows/temp-capture-privacy.yml'
+      - 'packaging/windows/report-capture-privacy.ps1'
+      - 'docs/TEMP-CAPTURE-FINDINGS.md'
   workflow_dispatch:
 permissions:
   contents: read

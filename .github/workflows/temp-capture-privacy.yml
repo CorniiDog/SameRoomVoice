@@ -1,0 +1,52 @@
+name: TEMP capture permission investigation
+on:
+  push:
+    branches: ['temp/vbcable-root-cause']
+    paths:
+      - '.github/workflows/temp-capture-privacy.yml'
+      - 'packaging/windows/report-capture-privacy.ps1'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  permission-audit:
+    if: github.ref == 'refs/heads/temp/vbcable-root-cause'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Read baseline microphone consent and policy (no changes)
+        shell: powershell
+        run: ./packaging/windows/report-capture-privacy.ps1
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: '16097823292'
+          run-id: '47906069849'
+          github-token: ${{ github.token }}
+          path: diagnostic-package
+      - name: Verify exact diagnostic package and install desktop runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = (Resolve-Path diagnostic-package).Path
+          $file = Join-Path $package 'Setup-SameRoomVoice.exe'
+          $manifest = @(Get-Content (Join-Path $package 'SHA256SUMS.txt'))
+          if ($manifest.Count -ne 1 -or $manifest[0] -notmatch '^([0-9a-fA-F]{64})  Setup-SameRoomVoice\.exe$') { throw 'Invalid manifest' }
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'Invalid candidate hash' }
+          $p = Start-Process -FilePath $file -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/TASKS=' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Desktop installer exit $($p.ExitCode)" }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs/SameRoomVoice'
+          if (!(Test-Path "$app/srv_native_audio_probe.exe")) { throw 'Missing packaged diagnostic probe' }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item -Path "$app/*" -Destination dist -Recurse -Force
+          "QT_ROOT_DIR=$app" >> $env:GITHUB_ENV
+      - name: Reproduce native capture access denial with signed vendor installation
+        shell: pwsh
+        run: ./packaging/windows/test-vbcable-integration.ps1
+      - name: Read microphone consent after diagnostic (no changes)
+        if: always()
+        shell: powershell
+        run: ./packaging/windows/report-capture-privacy.ps1
