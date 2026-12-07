@@ -72,9 +72,15 @@ void Tray::restore() {
         // The missing-cable instruction is displayed in audioStatus_, not twice.
         notice_ = vbCable_ ? (missingCable_ ? QString{} : cableStatusMessage()) : QString::fromLatin1(missingDriverMessage);
     }
-    if (physical_.isNull() && native.available()) {
+    if (physical_.isNull() && native.available() && !settings_.contains("physical")) {
         const auto preferred = QMediaDevices::defaultAudioInput();
         if (isExternalCaptureEndpoint(preferred.id())) physical_ = preferred;
+        else {
+            QList<QAudioDevice> eligible;
+            for (const auto& device : QMediaDevices::audioInputs())
+                if (isExternalCaptureEndpoint(device.id())) eligible.append(device);
+            if (eligible.size() == 1) physical_ = eligible.first();
+        }
     }
     if (!physical_.isNull() && native.available()) {
         if (vbCable_) {
@@ -246,8 +252,11 @@ void Tray::setupAudio(bool manual) {
     layout.addRow(&support);
     QPushButton rescan("Refresh audio devices");
     QPushButton details("View detected devices");
+    QPushButton soundSettings("Open Windows Sound settings");
     layout.addRow(&rescan);
     layout.addRow(&details);
+    layout.addRow(&soundSettings);
+    connect(&soundSettings, &QPushButton::clicked, &dialog, [] { openSoundSettings(); });
     connect(&rescan, &QPushButton::clicked, &dialog, updateAvailability);
     connect(&devices, &QMediaDevices::audioInputsChanged, &dialog, updateAvailability);
     connect(&devices, &QMediaDevices::audioOutputsChanged, &dialog, updateAvailability);

@@ -9,6 +9,7 @@ cmake -S . -B build -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$QtDi
 CheckExit
 cmake --build build --config Release --parallel
 CheckExit
+$env:PATH = "$QtDir/bin;$env:PATH"
 ctest --test-dir build -C Release --output-on-failure
 CheckExit
 New-Item -ItemType Directory -Force dist | Out-Null

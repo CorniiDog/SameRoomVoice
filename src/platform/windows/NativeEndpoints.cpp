@@ -48,6 +48,9 @@ Ownership classifyNode(DEVINST node, QString* reason) {
     // Inspect the actual PnP hardware identifiers; missing hardware IDs are
     // normal for software endpoint devnodes and bus/root nodes.
     for (unsigned depth = 0; depth < 32; ++depth) {
+        DEVINST root{};
+        if (CM_Locate_DevNodeW(&root, nullptr, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS && node == root)
+            return Ownership::External;
         std::array<wchar_t, 4096> ids{};
         ULONG bytes = sizeof(ids), type = 0;
         const auto status = CM_Get_DevNode_Registry_PropertyW(node, CM_DRP_HARDWAREID,
@@ -79,9 +82,6 @@ Ownership classifyNode(DEVINST node, QString* reason) {
             if (reason) *reason = QString("PnP hardware ID lookup failed (0x%1)").arg(status, 0, 16);
             return Ownership::Unknown;
         }
-        DEVINST root{};
-        if (CM_Locate_DevNodeW(&root, nullptr, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS && node == root)
-            return Ownership::External;
         DEVINST parent{};
         const auto parentResult = CM_Get_Parent(&parent, node, 0);
         if (parentResult == CR_NO_SUCH_DEVNODE) return Ownership::External;
@@ -292,6 +292,34 @@ QString audioEndpointReport() {
     };
     for (const auto& d : QMediaDevices::audioInputs()) describe(d, eCapture);
     for (const auto& d : QMediaDevices::audioOutputs()) describe(d, eRender);
+    // Qt only lists active endpoints. Enumerate inactive Windows endpoints
+    // separately to distinguish genuinely disabled devices from lookup errors.
+    ComScope com;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+            CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&enumerator)))) {
+        ComPtr<IMMDeviceCollection> collection;
+        if (SUCCEEDED(enumerator->EnumAudioEndpoints(eAll,
+                DEVICE_STATE_DISABLED | DEVICE_STATE_UNPLUGGED | DEVICE_STATE_NOTPRESENT, &collection))) {
+            UINT count = 0;
+            if (SUCCEEDED(collection->GetCount(&count))) {
+                for (UINT i = 0; i < count; ++i) {
+                    ComPtr<IMMDevice> device;
+                    ComPtr<IPropertyStore> properties;
+                    DWORD state = 0;
+                    if (FAILED(collection->Item(i, &device)) ||
+                        FAILED(device->GetState(&state)) ||
+                        FAILED(device->OpenPropertyStore(STGM_READ, &properties))) continue;
+                    const auto name = QString::fromStdWString(stringProperty(properties.Get(), PKEY_Device_FriendlyName));
+                    const auto adapter = QString::fromStdWString(stringProperty(properties.Get(), PKEY_DeviceInterface_FriendlyName));
+                    if (!name.contains("VB-Audio", Qt::CaseInsensitive) &&
+                        !adapter.contains("VB-Audio", Qt::CaseInsensitive)) continue;
+                    lines << QString("%1 — %2").arg(name, state == DEVICE_STATE_DISABLED ? "disabled in Windows" :
+                        state == DEVICE_STATE_UNPLUGGED ? "unplugged" : "not present");
+                }
+            }
+        }
+    }
 #endif
     return lines.isEmpty() ? QString("Windows reported no active audio endpoints.") : lines.join('\n');
 }
