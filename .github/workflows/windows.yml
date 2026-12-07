@@ -111,6 +111,7 @@ jobs:
               Select-String -LiteralPath $_.FullName -Pattern 'VBAudioVACWDM' | ForEach-Object { Write-Host $_.Line }
             }
             $setup = Join-Path $dir 'payload/VBCABLE_Setup_x64.exe'
+            if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne '734c35dfa6d98f48782a451633ceb471166ec70d60482fd89a1123d0ee3c4f41') { throw 'Vendor executable hash mismatch.' }
             $sig = Get-AuthenticodeSignature -LiteralPath $setup
             Write-Host "Setup SHA256: $((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash)"
             Write-Host "Signature status: $($sig.Status) / $($sig.StatusMessage)"
