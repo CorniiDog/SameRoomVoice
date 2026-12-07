@@ -12,6 +12,7 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <mftransform.h>
+#include <mfapi.h>
 #include <devicetopology.h>
 #include <setupapi.h>
 #include <vector>
@@ -298,15 +299,42 @@ QString vbCableStreamDiagnostic(const QByteArray& endpointId, bool render) {
             QString::number(static_cast<quint32>(hr),16).rightJustified(8,'0'));
     };
     QStringList lines;
+    // Run dependency checks before the WASAPI open, so an early failure cannot
+    // hide the state of Media Foundation or the calling COM apartment.
+    APTTYPE apartment{};
+    APTTYPEQUALIFIER qualifier{};
+    auto apartmentHr = CoGetApartmentType(&apartment,&qualifier);
+    lines << hrText("CoGetApartmentType",apartmentHr);
+    if (SUCCEEDED(apartmentHr))
+        lines << QString("COM apartment %1, qualifier %2").arg(static_cast<int>(apartment)).arg(static_cast<int>(qualifier));
+    const auto mf = LoadLibraryExW(L"mfplat.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!mf) {
+        lines << hrText("LoadLibrary mfplat.dll",HRESULT_FROM_WIN32(GetLastError()));
+    } else {
+        const auto startup = reinterpret_cast<decltype(&MFStartup)>(GetProcAddress(mf,"MFStartup"));
+        const auto shutdown = reinterpret_cast<decltype(&MFShutdown)>(GetProcAddress(mf,"MFShutdown"));
+        if (startup && shutdown) {
+            const auto started = startup(MF_VERSION,MFSTARTUP_FULL);
+            lines << hrText("MFStartup",started);
+            if (SUCCEEDED(started)) lines << hrText("MFShutdown",shutdown());
+        } else lines << "MFStartup or MFShutdown entry point missing";
+        FreeLibrary(mf);
+    }
+    const CLSID resampler = {0xf447b69e,0x1884,0x4a7e,{0x80,0x55,0x34,0x6f,0x74,0xd6,0xed,0xb3}};
+    ComPtr<IMFTransform> transform;
+    auto resamplerHr = CoCreateInstance(resampler,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform));
+    lines << hrText("Media Foundation audio resampler",resamplerHr);
     ComPtr<IMMDeviceEnumerator> enumerator;
     ComPtr<IMMDevice> device;
     ComPtr<IAudioClient> client;
     const auto id = QString::fromUtf8(endpointId).toStdWString();
     auto hr = CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,
         CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&enumerator));
-    if (FAILED(hr)) return hrText("MMDeviceEnumerator",hr);
+    lines << hrText("MMDeviceEnumerator",hr);
+    if (FAILED(hr)) return lines.join('\n');
     hr = enumerator->GetDevice(id.c_str(),&device);
-    if (FAILED(hr)) return hrText("GetDevice",hr);
+    lines << hrText("GetDevice",hr);
+    if (FAILED(hr)) return lines.join('\n');
     hr = device->Activate(__uuidof(IAudioClient),CLSCTX_INPROC_SERVER,nullptr,
         reinterpret_cast<void**>(client.GetAddressOf()));
     lines << hrText("IAudioClient Activate",hr);
@@ -330,25 +358,65 @@ QString vbCableStreamDiagnostic(const QByteArray& endpointId, bool render) {
     hr = client->GetBufferSize(&frames);
     lines << hrText("GetBufferSize",hr);
     if (SUCCEEDED(hr)) lines << QString("Buffer frames: %1").arg(frames);
-    if (render) {
-        ComPtr<IAudioRenderClient> stream;
-        hr = client->GetService(IID_PPV_ARGS(&stream));
-    } else {
-        ComPtr<IAudioCaptureClient> stream;
-        hr = client->GetService(IID_PPV_ARGS(&stream));
-    }
+    ComPtr<IAudioRenderClient> renderStream;
+    ComPtr<IAudioCaptureClient> captureStream;
+    if (render) hr = client->GetService(IID_PPV_ARGS(&renderStream));
+    else hr = client->GetService(IID_PPV_ARGS(&captureStream));
     lines << hrText("GetService",hr);
-    if (SUCCEEDED(hr)) {
-        hr = client->Start();
-        lines << hrText("Start",hr);
-        if (SUCCEEDED(hr)) client->Stop();
+    if (FAILED(hr)) return lines.join('\n');
+    // Only the verified virtual cable is opened. For render, queue silence
+    // before starting; for capture, count packets without retaining any audio.
+    if (render) {
+        BYTE* buffer=nullptr;
+        hr=renderStream->GetBuffer(frames,&buffer);
+        lines << hrText("Render GetBuffer(initial)",hr);
+        if (FAILED(hr)) return lines.join('\n');
+        hr=renderStream->ReleaseBuffer(frames,AUDCLNT_BUFFERFLAGS_SILENT);
+        lines << hrText("Render ReleaseBuffer(initial silence)",hr);
+        if (FAILED(hr)) return lines.join('\n');
     }
-    // Qt's Windows audio source uses Media Foundation for format conversion.
-    // Check component availability without changing optional Windows features.
-    const CLSID resampler = {0xf447b69e,0x1884,0x4a7e,{0x80,0x55,0x34,0x6f,0x74,0xd6,0xed,0xb3}};
-    ComPtr<IMFTransform> transform;
-    hr = CoCreateInstance(resampler,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform));
-    lines << hrText("Media Foundation audio resampler",hr);
+    hr = client->Start();
+    lines << hrText("Start",hr);
+    if (FAILED(hr)) return lines.join('\n');
+    quint64 transferred=0, packets=0;
+    const auto deadline=GetTickCount64()+600;
+    while(GetTickCount64()<deadline) {
+        if (render) {
+            UINT32 padding=0;
+            hr=client->GetCurrentPadding(&padding);
+            if (FAILED(hr)) { lines << hrText("Render GetCurrentPadding",hr); break; }
+            if (padding>frames) { lines << "Invalid render padding"; break; }
+            const auto available=frames-padding;
+            if (available) {
+                BYTE* buffer=nullptr;
+                hr=renderStream->GetBuffer(available,&buffer);
+                if (FAILED(hr)) { lines << hrText("Render GetBuffer",hr); break; }
+                hr=renderStream->ReleaseBuffer(available,AUDCLNT_BUFFERFLAGS_SILENT);
+                if (FAILED(hr)) { lines << hrText("Render ReleaseBuffer",hr); break; }
+                transferred+=available;
+                ++packets;
+            }
+        } else {
+            UINT32 available=0;
+            hr=captureStream->GetNextPacketSize(&available);
+            if (FAILED(hr)) { lines << hrText("Capture GetNextPacketSize",hr); break; }
+            if (available) {
+                BYTE* buffer=nullptr;
+                UINT32 count=0;
+                DWORD flags=0;
+                hr=captureStream->GetBuffer(&buffer,&count,&flags,nullptr,nullptr);
+                if (FAILED(hr)) { lines << hrText("Capture GetBuffer",hr); break; }
+                hr=captureStream->ReleaseBuffer(count);
+                if (FAILED(hr)) { lines << hrText("Capture ReleaseBuffer",hr); break; }
+                transferred+=count;
+                ++packets;
+            }
+        }
+        Sleep(5);
+    }
+    lines << QString("Native WASAPI %1 frames transferred: %2, packets: %3")
+        .arg(render?"render":"capture").arg(transferred).arg(packets);
+    lines << hrText("Stop",client->Stop());
     return lines.join('\n');
 #else
     Q_UNUSED(endpointId);

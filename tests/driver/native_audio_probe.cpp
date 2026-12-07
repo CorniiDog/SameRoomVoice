@@ -3,6 +3,9 @@
 #include "platform/windows/NativeEndpoints.hpp"
 #include "platform/windows/VbCableInstaller.hpp"
 #include <QCoreApplication>
+#include <QApplication>
+#include <memory>
+#include <cstring>
 #include <QAudioSource>
 #include <QAudioSink>
 #include <QAudioFormat>
@@ -112,7 +115,13 @@ void verify(const std::vector<double>& expected,const std::vector<double>& got,c
 }
 }
 int main(int argc,char** argv) {
-    QCoreApplication app(argc,argv);
+    bool guiContext=false;
+    for(int i=1;i<argc;++i) if(std::strcmp(argv[i],"--gui-context")==0) guiContext=true;
+    std::unique_ptr<QCoreApplication> application;
+    if(guiContext) application=std::make_unique<QApplication>(argc,argv);
+    else application=std::make_unique<QCoreApplication>(argc,argv);
+    auto& app=*application;
+    std::cout << "Application context: " << (guiContext?"QApplication":"QCoreApplication") << std::endl;
     // Always capture Qt audio warnings in CI/serial logs, even if the runner's
     // normal debug-output handler is not visible in the process transcript.
     qInstallMessageHandler([](QtMsgType type,const QMessageLogContext& ctx,const QString& msg) {

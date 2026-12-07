@@ -62,6 +62,9 @@ try {
     Write-Host '=== Matrix: explicit COM MTA initialization ==='
     & $probe --diagnose-vbcable --com-mta
     Write-Host "COM MTA matrix exit: $LASTEXITCODE"
+    Write-Host '=== Matrix: actual desktop QApplication context ==='
+    & $probe --diagnose-vbcable --gui-context
+    Write-Host "GUI matrix exit: $LASTEXITCODE"
     Write-Host '=== Unchanged end-to-end transport acceptance test ==='
     Probe '--vbcable'
     Write-Host 'PASS: fresh official VB-CABLE installation and actual audio sample round trip.'
