@@ -23,7 +23,7 @@ Each person needs a Windows PC, a microphone, and a connection to the same local
 
 ### 1. Download
 
-Open [GitHub Actions](https://github.com/CorniiDog/SameRoomVoice/actions/workflows/windows.yml), select the latest successful regular `main` build and download **SameRoomVoice-Windows-x64**. Extract the ZIP and run `Setup-SameRoomVoice.exe`. This is the only download needed for normal use. No VM or experimental kernel driver is required.
+Open [GitHub Actions](https://github.com/CorniiDog/SameRoomVoice/actions/workflows/windows.yml), select the latest successful regular `main` build and download **SameRoomVoice-Windows-x64**. Extract the ZIP and run `Setup-SameRoomVoice.exe`. This is the only download needed for normal use. No VM or experimental kernel driver is required. The archive includes `SHA256SUMS.txt` to verify the installer file. The prototype installer is not production-signed; do not bypass security warnings.
 
 ### 2. Set up your microphone
 

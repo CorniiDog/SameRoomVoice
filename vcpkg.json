@@ -1,1 +1,1 @@
-{"name":"sameroomvoice","version-string":"0.1.0","dependencies":["openssl"]}
+{"name":"sameroomvoice","version-string":"0.1.0","dependencies":["openssl",{"name":"libzip","default-features":false,"platform":"windows"}]}

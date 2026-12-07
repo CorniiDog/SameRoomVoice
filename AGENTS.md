@@ -343,3 +343,7 @@ Owner-approved product requirements take precedence over implementation preferen
 - [ ] Verify interactive ownership-aware cable removal for previously installed, newly installed and uncertain device identities; verify canceled/failed removal and clean application uninstall. Silent uninstall never removes the shared cable.
 - [ ] Verify successful CI for the actual per-user desktop installer; do not mark physical driver lifecycle complete based on CI.
 - Native driver release and runtime milestones are deferred; preserve prior evidence and source.
+
+### Installer implementation policy (owner decision)
+
+Use native C++/Qt and supported Windows APIs for VB-CABLE dependency management. Do not embed or invoke PowerShell, encoded commands, scripts or shell interpreters from the distributed app. Download only the pinned HTTPS vendor archive after user consent; bound transfer time and size, require SHA-256, extract to a unique temporary directory with path and expansion limits, validate Authenticode chain and expected publisher, preserve the official installer UI and UAC, and fail closed on uncertainty. Normal CI may continue using PowerShell as build tooling; no scripts are embedded to download or elevate dependencies. Publish SHA-256 of the Windows installer. A checksum does not prove publisher identity or malware safety; do not advise disabling security protections. Production signing and physical dependency lifecycle validation remain outstanding.

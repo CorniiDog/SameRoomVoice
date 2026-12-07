@@ -14,7 +14,7 @@ CI compilation and these runtime cases are separate acceptance gates.
 
 ## Guided installation (2026-12-06)
 
-The app embeds a fixed Windows PowerShell helper, not the third-party driver. Only explicit Yes may launch it. Pack46 URL comes from https://vb-audio.com/Cable/; its SHA-256 is the independently reported fingerprint at https://tools.malwaretips.com/file-scan/bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90 (not a vendor-published checksum). The installer must also pass Windows Authenticode verification and publisher allowlisting. A changed package fails closed; maintainers must verify and update the pin. The official archive could not be fetched in the authoring environment; the current actual signature and installer behavior remain unverified. No silent flags or automatic reboot are assumed. Licensing: https://vb-audio.com/Services/licensing.htm. Professional deployment requires appropriate licensing.
+The app uses Qt Network, bounded libzip extraction, Windows WinVerifyTrust and ShellExecuteExW directly in C++; no script interpreter or embedded driver. Only explicit consent may launch official setup. HTTPS redirects, unrecognized archive hashes, invalid signatures, unexpected publishers and uncertain device states fail closed. Pack46 URL comes from https://vb-audio.com/Cable/; its SHA-256 is the independently reported fingerprint at https://tools.malwaretips.com/file-scan/bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90 (not a vendor-published checksum). The installer must also pass Windows Authenticode verification and publisher allowlisting. A changed package fails closed; maintainers must verify and update the pin. The official archive could not be fetched in the authoring environment; the current actual signature and installer behavior remain unverified. No silent flags or automatic reboot are assumed. Licensing: https://vb-audio.com/Services/licensing.htm. Professional deployment requires appropriate licensing.
 
 Manual Windows x64 checks (not yet run):
 
@@ -24,7 +24,7 @@ Manual Windows x64 checks (not yet run):
 - After vendor setup, reboot manually and select VB-CABLE; verify the active unique endpoints before persisting backend. Ensure neither Windows boot/security policy nor the shared third-party driver is modified by SRV uninstall.
 - Repeat with the native backend active and in diagnostics; no prompt in diagnostics and no automatic speaker fallback.
 
-CI only parses the PowerShell helper and compiles the desktop; it never downloads or installs a driver on the runner.
+CI compiles the native C++ implementation and tests the ordinary installer/uninstaller; it does not download or install VB-CABLE on the runner. Actual publisher and package compatibility remain unverified.
 
 ## Regular installer and uninstall ownership
 
