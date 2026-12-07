@@ -11,3 +11,17 @@ Runtime evidence: not yet executed. Use a Windows machine with the vendor-instal
 - Additional cable variants and multiple matching endpoints must not be automatically selected. Native mode and --diagnostics retain their original behavior; diagnostics has no backend dropdown and never plays audio.
 
 CI compilation and these runtime cases are separate acceptance gates.
+
+## Guided installation (2026-12-06)
+
+The app embeds a fixed Windows PowerShell helper, not the third-party driver. Only explicit Yes may launch it. Pack46 URL comes from https://vb-audio.com/Cable/; its SHA-256 is the independently reported fingerprint at https://tools.malwaretips.com/file-scan/bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90 (not a vendor-published checksum). The installer must also pass Windows Authenticode verification and publisher allowlisting. A changed package fails closed; maintainers must verify and update the pin. The official archive could not be fetched in the authoring environment; the current actual signature and installer behavior remain unverified. No silent flags or automatic reboot are assumed. Licensing: https://vb-audio.com/Services/licensing.htm. Professional deployment requires appropriate licensing.
+
+Manual Windows x64 checks (not yet run):
+
+- Missing driver: select VB-CABLE, decline; no download, UAC or settings change. Select again and approve; check the download, signature validation, UAC, vendor setup and cleanup.
+- Installed/disabled/ambiguous cable: no install offer; enable or repair through Windows/vendor guidance. Unknown detection fails closed.
+- Offline, changed hash, invalid signature, cancelled UAC, installer failure: no activation, previous settings retained, informative error with manual installation option.
+- After vendor setup, reboot manually and select VB-CABLE; verify the active unique endpoints before persisting backend. Ensure neither Windows boot/security policy nor the shared third-party driver is modified by SRV uninstall.
+- Repeat with the native backend active and in diagnostics; no prompt in diagnostics and no automatic speaker fallback.
+
+CI only parses the PowerShell helper and compiles the desktop; it never downloads or installs a driver on the runner.

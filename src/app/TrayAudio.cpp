@@ -1,6 +1,7 @@
 #include "app/Tray.hpp"
 #include "platform/WindowsSetup.hpp"
 #include "platform/windows/NativeEndpoints.hpp"
+#include "platform/windows/VbCableInstaller.hpp"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -9,6 +10,9 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <QScopedValueRollback>
+#include <QSignalBlocker>
+#include <QTimer>
 
 namespace srv {
 namespace {
@@ -25,9 +29,8 @@ constexpr auto missingDriverMessage =
     "The native SameRoomVoice audio endpoints could not be verified. "
     "Install or repair the signed SameRoomVoice driver, or choose VB-CABLE.";
 constexpr auto missingCableMessage =
-    "A unique base VB-CABLE playback and recording pair could not be verified. "
-    "Install VB-CABLE from VB-Audio separately, enable its endpoints, or choose Internal. "
-    "No other playback device will be used.";
+    "VB-CABLE is unavailable. Install the standard cable, enable its audio devices, "
+    "or restart Windows after installation. No other playback device will be used.";
 
 NativeEndpoints endpointsFor(bool vbCable) {
     return vbCable ? findVbCableEndpoints() : findNativeEndpoints();
@@ -167,14 +170,15 @@ void Tray::checkAudioFailure() {
 
 void Tray::setupAudio(bool manual) {
     Q_UNUSED(manual);
-    if (recording_ || comparisonPending_ || pendingAudioRequest_) return;
+    if (recording_ || comparisonPending_ || pendingAudioRequest_ || audioSetupOpen_) return;
+    QScopedValueRollback<bool> setupGuard(audioSetupOpen_, true);
     QDialog dialog(&panel_);
     dialog.setWindowTitle("SameRoomVoice - Audio configuration");
     QFormLayout layout(&dialog);
     QComboBox backend;
     if (!diagnostics_) {
         backend.addItem("Internal (SameRoomVoice virtual microphone)", false);
-        backend.addItem("VB-CABLE (installed separately)", true);
+        backend.addItem("VB-CABLE", true);
         backend.setCurrentIndex(vbCable_ ? 1 : 0);
         layout.addRow("Output backend", &backend);
     }
@@ -207,9 +211,51 @@ void Tray::setupAudio(bool manual) {
                                : missingDriverMessage));
         buttons.button(QDialogButtonBox::Ok)->setEnabled(!inputs.empty() && available);
     };
-    connect(&backend, &QComboBox::currentIndexChanged, &dialog, [&](int) { updateAvailability(); });
-    updateAvailability();
+    QLabel support("<a href='https://vb-audio.com/Cable/'>Support the developer</a>");
+    support.setOpenExternalLinks(true);
+    support.setTextInteractionFlags(Qt::TextBrowserInteraction);
+    layout.addRow(&support);
+    auto updateBackend = [&] {
+        updateAvailability();
+        support.setVisible(!diagnostics_ && backend.currentData().toBool());
+    };
+    auto onBackendSelected = [&] {
+        updateBackend();
+        if (diagnostics_ || !backend.currentData().toBool() ||
+            findVbCableEndpoints().available()) return;
+        // A disabled or ambiguous endpoint is not evidence of a missing driver.
+        if (vbCableInstallation() != CableInstallation::Missing) return;
+        QMessageBox prompt(QMessageBox::Question, "Install VB-CABLE",
+            "VB-CABLE isn't installed.<br><br>Would you like to download and install it?"
+            "<br><br>You'll need to approve the installer and restart Windows."
+            "<br><br><a href='https://vb-audio.com/Cable/'>Support the developer</a>",
+            QMessageBox::Yes | QMessageBox::No, &dialog);
+        prompt.setTextFormat(Qt::RichText);
+        prompt.setTextInteractionFlags(Qt::TextBrowserInteraction);
+        prompt.setDefaultButton(QMessageBox::No);
+        if (prompt.exec() != QMessageBox::Yes) {
+            const QSignalBlocker blocker(&backend);
+            backend.setCurrentIndex(vbCable_ ? 1 : 0);
+            updateBackend();
+            return;
+        }
+        QString detail;
+        const bool finished = launchVbCableInstaller(&dialog, detail);
+        if (finished) {
+            QMessageBox::information(&dialog, "VB-CABLE", detail);
+        } else {
+            QMessageBox::warning(&dialog, "VB-CABLE", detail);
+            const QSignalBlocker blocker(&backend);
+            backend.setCurrentIndex(vbCable_ ? 1 : 0);
+        }
+        // Do not persist or activate an unverified endpoint. After reboot,
+        // the user can reopen this dialog to select it normally.
+        updateBackend();
+    };
+    connect(&backend, &QComboBox::currentIndexChanged, &dialog, [&](int) { onBackendSelected(); });
+    updateBackend();
     layout.addRow(&buttons);
+    if (!diagnostics_ && vbCable_) QTimer::singleShot(0, &dialog, onBackendSelected);
     connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() == QDialog::Accepted && microphones.currentIndex() >= 0) {

@@ -29,12 +29,14 @@ Open [GitHub Actions](https://github.com/CorniiDog/SameRoomVoice/actions/workflo
 
 For testing on a regular Windows PC, use **VB-CABLE**:
 
-1. Install the standard [VB-CABLE](https://vb-audio.com/Cable/) using its official installer.
-2. Open `SameRoomVoice.exe`.
-3. Open **Audio configuration** and select your physical microphone.
-4. Under **Output backend**, choose **VB-CABLE (installed separately)** and confirm.
+1. Open `SameRoomVoice.exe`.
+2. Open **Audio configuration** and select your physical microphone.
+3. Under **Output backend**, choose **VB-CABLE**. If it isn't installed, choose **Yes** to download it and open the official installer.
+4. Complete the installation, restart Windows, then select VB-CABLE again.
 5. In Discord or your other voice application, set the microphone to **CABLE Output (VB-Audio Virtual Cable)**.
 6. Keep your normal speakers or headphones as your playback device. Do not route other applications' playback to CABLE Input.
+
+VB-CABLE is donationware from VB-Audio. [Support the developer](https://vb-audio.com/Cable/). You can also install it manually from that page. SameRoomVoice never installs it without your permission.
 
 SameRoomVoice remembers your selection after audio starts successfully. VB-CABLE does not require the experimental SameRoomVoice driver or changes to Windows recording defaults. Only the standard VB-CABLE device is supported; Cable A/B/C/D are not supported.
 
@@ -65,7 +67,7 @@ flowchart LR
 
 | Option | Purpose | Requirements |
 | --- | --- | --- |
-| VB-CABLE | Test with Discord or another voice application on a normal Windows PC | Separately installed VB-CABLE; runtime testing pending |
+| VB-CABLE | Test with Discord or another voice application on a normal Windows PC | VB-CABLE (optional guided installation); runtime testing pending |
 | Internal | SameRoomVoice's own virtual microphone (default backend) | Experimental native driver; isolated test VM only |
 | Diagnostics | Compare original and filtered audio without a virtual microphone | No virtual driver or administrator access required |
 
