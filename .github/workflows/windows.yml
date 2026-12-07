@@ -93,7 +93,6 @@ jobs:
           modules: qtmultimedia
           cache: true
       - name: Inspect official VB-CABLE package signature (no execution)
-        continue-on-error: true
         if: "!inputs.native_lab"
         shell: pwsh
         run: |
@@ -153,10 +152,14 @@ jobs:
         run: |
           Set-Content -Path dist/Start-Diagnostics.cmd -Encoding ascii -Value '@echo off','cd /d "%~dp0"','start "" "%~dp0SameRoomVoice.exe" --diagnostics'
           Copy-Item docs/DIAGNOSTICS.md dist/
-      - name: Build and test regular Windows installer
+      - name: Install real signed VB-CABLE on disposable hosted Windows runner
         if: "!inputs.native_lab"
         shell: pwsh
-        run: ./packaging/windows/test-desktop-installer.ps1
+        run: ./packaging/windows/test-vbcable-integration.ps1
+      - name: Build and test regular Windows installer and installed cable transport
+        if: "!inputs.native_lab"
+        shell: pwsh
+        run: ./packaging/windows/test-desktop-installer.ps1 -RequireVbCable
       - name: Generate Windows installer checksum
         if: "!inputs.native_lab"
         shell: pwsh

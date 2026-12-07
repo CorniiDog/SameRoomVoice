@@ -1,5 +1,7 @@
 # Build the real per-user installer and exercise install, repair, startup
-# opt-out and silent uninstall on the Windows CI runner. Never install VB-CABLE.
+# opt-out and silent uninstall on the Windows CI runner. The integration gate
+# installs real VB-CABLE beforehand on an isolated hosted runner.
+param([switch]$RequireVbCable)
 $ErrorActionPreference = 'Stop'
 $iscc = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6/ISCC.exe'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -28,6 +30,15 @@ try {
     Require (Test-Path $key) 'Uninstall registration missing'
     Require ((Get-ItemProperty $run -Name $name).$name -like '*--startup') 'Startup must be selected by default on clean install'
     Require (!(Test-Path "$app/driver")) 'Native driver must not be in desktop package'
+    if ($RequireVbCable) {
+        Push-Location $app
+        try {
+            & "$app/srv_native_audio_probe.exe" --list
+            Require ($LASTEXITCODE -eq 0) 'Installed endpoint enumeration failed'
+            & "$app/srv_native_audio_probe.exe" --vbcable
+            Require ($LASTEXITCODE -eq 0) 'Installed VB-CABLE endpoint/PCM round-trip failed'
+        } finally { Pop-Location }
+    }
     Remove-Item "$app/SameRoomVoice.exe"
     Run-Setup $exe ($args + @('/TASKS='))
     Require (Test-Path "$app/SameRoomVoice.exe") 'Repair failed'
@@ -40,7 +51,11 @@ try {
     Require (!(Test-Path "$app/SameRoomVoice.exe")) 'App binary remains'
     Require (!(Get-ItemProperty $run -Name $name -ErrorAction SilentlyContinue)) 'Startup remains'
     Require (!(Get-ItemProperty $settings -Name 'vbCableOwnedDevice' -ErrorAction SilentlyContinue)) 'Ownership marker remains'
-    Write-Host 'PASS: actual desktop installer, default startup, repair, startup opt-out and silent uninstall. No VB-CABLE installation/removal attempted.'
+    if ($RequireVbCable) {
+        & "$dist/srv_native_audio_probe.exe" --vbcable-present
+        Require ($LASTEXITCODE -eq 0) 'Silent app uninstall must preserve installed VB-CABLE'
+    }
+    Write-Host 'PASS: desktop installer, default startup, repair, startup opt-out and silent uninstall.'
 } finally {
     if (Test-Path $app) {
         $uninstaller = Get-ChildItem $app -Filter 'unins*.exe' | Select-Object -First 1

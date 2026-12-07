@@ -1,6 +1,7 @@
 // A real installed-driver transport probe, not a CTest fixture.
 // Opens only verified SRV endpoints; never opens speakers or a physical microphone.
 #include "platform/windows/NativeEndpoints.hpp"
+#include "platform/windows/VbCableInstaller.hpp"
 #include <QCoreApplication>
 #include <QAudioSource>
 #include <QAudioSink>
@@ -92,6 +93,15 @@ int main(int argc,char** argv) {
         std::cout << srv::audioEndpointReport().toStdString() << std::endl;
         return 0;
     }
+    if (app.arguments().contains("--vbcable-present") ||
+        app.arguments().contains("--vbcable-missing")) {
+        const auto state = srv::vbCableInstallation();
+        const bool present = app.arguments().contains("--vbcable-present");
+        std::cout << "VB-CABLE installation state: " <<
+            (state == srv::CableInstallation::Present ? "Present" :
+             state == srv::CableInstallation::Missing ? "Missing" : "Unknown") << std::endl;
+        return state == (present ? srv::CableInstallation::Present : srv::CableInstallation::Missing) ? 0 : 1;
+    }
     const bool vbCable = app.arguments().contains("--vbcable");
     try {
         srv::NativeEndpoints endpoints;
@@ -101,6 +111,7 @@ int main(int argc,char** argv) {
             if(endpoints.available()) break;
             pump();
         } while(wait.elapsed()<30000);
+        if (!endpoints.available()) std::cerr << srv::audioEndpointReport().toStdString() << std::endl;
         check(endpoints.available(),"exactly one verified capture/render pair required");
         std::cout<<"Verified render: "<<endpoints.render.description().toStdString()
                  <<"\nVerified capture: "<<endpoints.capture.description().toStdString()<<std::endl;
@@ -156,7 +167,7 @@ int main(int argc,char** argv) {
             right.push_back(qFromLittleEndian<qint32>(p+4)/2147483648.0);
         }
         verify(signal.left,left,"left"); verify(signal.right,right,"right");
-        std::cout<<"PASS: installed SRV render-to-capture stereo PCM32 round trip\n";
+        std::cout << "PASS: installed " << (vbCable ? "VB-CABLE" : "SRV") << " render-to-capture stereo PCM32 round trip\n";
         return 0;
     } catch(const std::exception& error) {
         std::cerr<<"FAIL: "<<error.what()<<std::endl; return 1;

@@ -51,3 +51,7 @@ The packaged `srv_native_audio_probe.exe --list` prints a read-only endpoint rep
 - Verify preservation is checked by default; choose distinct playback roles where available. Verify defaults are restored only when vendor setup selected base CABLE Input. Repeat unchecked, on canceled setup, with unplugged prior output, and after choosing Restart later. Verify the bounded one-reboot check on next normal launch within 24 hours; it must not continuously enforce defaults.
 - Restart Windows requires explicit confirmation, default No, and uses normal non-forced restart. Physical restart and endpoint preservation remain unverified.
 - Open View detected devices and verify visible scrollable text; Copy must preserve the displayed report and leave the dialog open. Refresh updates the report. Check playback and recording settings links.
+
+### Mandatory installed-driver CI
+
+Normal Windows jobs install the pinned official package with verified signature on a disposable hosted runner, start Windows audio services, require application installation-state detection and real PCM transport to pass, and print PnP/audio reports on failure. The actual desktop lifecycle repeats the round trip using installed files and verifies silent app uninstall preserves the cable. No reboot or trust/security changes. Successful integration is required before publication. The first run has not established whether hosted Windows Server audio works; a disposable reboot-capable Windows client VM may be needed. No physical microphone or GUI claim is implied.
