@@ -9,6 +9,10 @@
 #include "platform/windows/AudioFormats.hpp"
 #include <bit>
 #include <QLoggingCategory>
+#ifdef _WIN32
+#include <windows.h>
+#include <objbase.h>
+#endif
 #include <QIODevice>
 #include <QElapsedTimer>
 #include <QThread>
@@ -129,7 +133,23 @@ int main(int argc,char** argv) {
              state == srv::CableInstallation::Missing ? "Missing" : "Unknown") << std::endl;
         return state == (present ? srv::CableInstallation::Present : srv::CableInstallation::Missing) ? 0 : 1;
     }
-    const bool vbCable = app.arguments().contains("--vbcable");
+    const bool matrix = app.arguments().contains("--diagnose-vbcable");
+#ifdef _WIN32
+    // Qt GUI and worker processes can have different COM initialization.
+    // This switch is only for the isolated diagnostic experiment.
+    struct ComExperiment {
+        HRESULT hr = E_FAIL;
+        explicit ComExperiment(bool enabled) {
+            if (enabled) {
+                hr = CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+                std::cerr << "Explicit COM MTA initialization: 0x" << std::hex
+                          << static_cast<unsigned long>(hr) << std::dec << std::endl;
+            }
+        }
+        ~ComExperiment() { if (SUCCEEDED(hr)) CoUninitialize(); }
+    } comExperiment(app.arguments().contains("--com-mta"));
+#endif
+    const bool vbCable = matrix || app.arguments().contains("--vbcable");
     try {
         srv::NativeEndpoints endpoints;
         QElapsedTimer wait; wait.start();
@@ -142,6 +162,71 @@ int main(int argc,char** argv) {
         check(endpoints.available(),"exactly one verified capture/render pair required");
         std::cout<<"Verified render: "<<endpoints.render.description().toStdString()
                  <<"\nVerified capture: "<<endpoints.capture.description().toStdString()<<std::endl;
+        if (matrix) {
+            std::cout << "=== Native WASAPI capture ===\n"
+                      << srv::vbCableStreamDiagnostic(endpoints.capture.id(),false).toStdString()
+                      << "\n=== Native WASAPI playback ===\n"
+                      << srv::vbCableStreamDiagnostic(endpoints.render.id(),true).toStdString() << std::endl;
+            auto describe=[](const QAudioFormat& f) {
+                return QString("%1 Hz, %2 ch, format %3").arg(f.sampleRate())
+                    .arg(f.channelCount()).arg(static_cast<int>(f.sampleFormat())).toStdString();
+            };
+            bool captureWorked=false, renderWorked=false;
+            for (bool render : {false,true}) {
+                const auto dev=render?endpoints.render:endpoints.capture;
+                const auto preferred=dev.preferredFormat();
+                std::cout<<(render?"Render":"Capture")<<" preferred: "<<describe(preferred)<<std::endl;
+                QList<QAudioFormat> candidates{preferred};
+                for(int hz : {48000,44100})
+                    for(int ch : {2,1})
+                        for(auto sf : {QAudioFormat::Float,QAudioFormat::Int16,QAudioFormat::Int32}) {
+                            QAudioFormat fmt;
+                            fmt.setSampleRate(hz); fmt.setChannelCount(ch); fmt.setSampleFormat(sf);
+                            if(dev.isFormatSupported(fmt) && !candidates.contains(fmt)) candidates.append(fmt);
+                        }
+                for(const auto& fmt:candidates) {
+                    if(!fmt.isValid() || !dev.isFormatSupported(fmt)) continue;
+                    qint64 bytes=0;
+                    int error=0,state=0;
+                    if(render) {
+                        QAudioSink sink(dev,fmt);
+                        sink.setBufferSize(fmt.bytesForDuration(100000));
+                        auto* io=sink.start();
+                        if(io) {
+                            QByteArray silence(fmt.bytesForDuration(20000),0);
+                            QElapsedTimer timer;timer.start();
+                            while(timer.elapsed()<300) {
+                                pump();
+                                if(sink.bytesFree()>=silence.size()) {
+                                    auto n=io->write(silence);
+                                    if(n>0) bytes+=n;
+                                }
+                            }
+                        }
+                        error=static_cast<int>(sink.error()); state=static_cast<int>(sink.state());
+                        sink.stop();
+                    } else {
+                        QAudioSource source(dev,fmt);
+                        source.setBufferSize(fmt.bytesForDuration(100000));
+                        auto* io=source.start();
+                        if(io) {
+                            QElapsedTimer timer;timer.start();
+                            while(timer.elapsed()<300) { pump();bytes+=io->readAll().size(); }
+                        }
+                        error=static_cast<int>(source.error()); state=static_cast<int>(source.state());
+                        source.stop();
+                    }
+                    std::cout<<(render?"Render":"Capture")<<" "<<describe(fmt)
+                        <<" error="<<error<<" state="<<state<<" bytes="<<bytes<<std::endl;
+                    if(error==0 && bytes>0) {
+                        if(render) renderWorked=true; else captureWorked=true;
+                    }
+                }
+            }
+            std::cout<<"Diagnostic matrix: capture="<<captureWorked<<" render="<<renderWorked
+                <<"; this does not validate sample integrity."<<std::endl;
+            return captureWorked&&renderWorked?0:1;
+        }
         const auto renderFmt=vbCable ? srv::cableOutputFormatFor(endpoints.render,rate) : format();
         const auto captureFmt=vbCable ? srv::inputFormatFor(endpoints.capture,rate) : format();
         check(renderFmt.isValid() && captureFmt.isValid() &&

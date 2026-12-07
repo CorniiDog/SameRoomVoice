@@ -52,6 +52,17 @@ try {
     Start-Sleep -Seconds 8
     Report
     Probe '--vbcable-present'
+    Write-Host '=== Windows capabilities and session ==='
+    Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber | Format-List | Out-String | Write-Host
+    Write-Host "Process session: $([Diagnostics.Process]::GetCurrentProcess().SessionId)"
+    Get-WindowsFeature -Name Server-Media-Foundation -ErrorAction Continue | Format-List Name,InstallState | Out-String | Write-Host
+    Write-Host '=== Matrix: normal Qt initialization ==='
+    & $probe --diagnose-vbcable
+    Write-Host "Normal matrix exit: $LASTEXITCODE"
+    Write-Host '=== Matrix: explicit COM MTA initialization ==='
+    & $probe --diagnose-vbcable --com-mta
+    Write-Host "COM MTA matrix exit: $LASTEXITCODE"
+    Write-Host '=== Unchanged end-to-end transport acceptance test ==='
     Probe '--vbcable'
     Write-Host 'PASS: fresh official VB-CABLE installation and actual audio sample round trip.'
 } catch {
