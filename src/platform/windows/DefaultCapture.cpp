@@ -3,6 +3,9 @@
 #include "platform/windows/DefaultRolePolicy.hpp"
 #include <QSettings>
 #include <QVariant>
+#include <QDateTime>
+#include <QStringList>
+#include <cstdlib>
 #include <array>
 #ifdef _WIN32
 #include <windows.h>
@@ -49,11 +52,41 @@ namespace {
 constexpr std::array<ERole, 3> captureRoles{eConsole, eMultimedia, eCommunications};
 constexpr auto journalKey = "defaultCapture/journal";
 constexpr auto resumeKey = "defaultCapture/resume";
+constexpr auto playbackKey = "vbCablePlaybackSetup";
+constexpr qint64 snapshotLifetime = 24LL * 60 * 60 * 1000;
+qint64 bootEstimate() {
+    return QDateTime::currentMSecsSinceEpoch() - static_cast<qint64>(GetTickCount64());
+}
+bool activeRender(IMMDeviceEnumerator* devices, const QByteArray& id) {
+    if (id.isEmpty() || id.size() > 4096 || id.contains('\0')) return false;
+    ComPtr<IMMDevice> device;
+    ComPtr<IMMEndpoint> endpoint;
+    DWORD state = 0;
+    EDataFlow flow = eAll;
+    const auto wide = QString::fromUtf8(id).toStdWString();
+    return SUCCEEDED(devices->GetDevice(wide.c_str(), &device)) &&
+        SUCCEEDED(device.As(&endpoint)) && SUCCEEDED(endpoint->GetDataFlow(&flow)) &&
+        flow == eRender && SUCCEEDED(device->GetState(&state)) && state == DEVICE_STATE_ACTIVE;
+}
+QString renderName(IMMDeviceEnumerator* devices, const QByteArray& id) {
+    ComPtr<IMMDevice> device;
+    ComPtr<IPropertyStore> properties;
+    const auto wide = QString::fromUtf8(id).toStdWString();
+    if (id.isEmpty() || FAILED(devices->GetDevice(wide.c_str(), &device)) ||
+        FAILED(device->OpenPropertyStore(STGM_READ, &properties))) return "previous playback device";
+    PROPVARIANT value;
+    PropVariantInit(&value);
+    QString name = "previous playback device";
+    if (SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName, &value)) &&
+        value.vt == VT_LPWSTR && value.pwszVal) name = QString::fromWCharArray(value.pwszVal);
+    PropVariantClear(&value);
+    return name;
+}
 
-QByteArray currentId(IMMDeviceEnumerator* devices, ERole role) {
+QByteArray currentId(IMMDeviceEnumerator* devices, ERole role, EDataFlow flow = eCapture) {
     ComPtr<IMMDevice> device;
     LPWSTR id = nullptr;
-    if (FAILED(devices->GetDefaultAudioEndpoint(eCapture, role, &device)) ||
+    if (FAILED(devices->GetDefaultAudioEndpoint(flow, role, &device)) ||
         FAILED(device->GetId(&id)) || !id) return {};
     const auto result = QString::fromWCharArray(id).toUtf8();
     CoTaskMemFree(id);
@@ -61,9 +94,9 @@ QByteArray currentId(IMMDeviceEnumerator* devices, ERole role) {
 }
 
 bool setRole(IMMDeviceEnumerator* devices, IPolicyConfigSRV* policy,
-             ERole role, const QByteArray& id) {
+             ERole role, const QByteArray& id, EDataFlow flow = eCapture) {
     return SUCCEEDED(policy->SetDefaultEndpoint(QString::fromUtf8(id).toStdWString().c_str(), role)) &&
-        currentId(devices, role) == id;
+        currentId(devices, role, flow) == id;
 }
 
 bool validJournal(const QVariantList& journal) {
@@ -137,6 +170,112 @@ bool applyRoles(IMMDeviceEnumerator* devices, IPolicyConfigSRV* policy,
 #endif
 
 namespace srv {
+void clearPlaybackSetupSnapshot() {
+#ifdef _WIN32
+    QSettings settings;
+    settings.setFallbacksEnabled(false);
+    settings.remove(playbackKey);
+    settings.sync();
+#endif
+}
+bool rememberPlaybackBeforeCableSetup(QString& detail) {
+#ifdef _WIN32
+    QSettings settings;
+    settings.setFallbacksEnabled(false);
+    ComScope com;
+    ComPtr<IMMDeviceEnumerator> devices;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+            CLSCTX_ALL, IID_PPV_ARGS(&devices)))) {
+        detail = "Could not read your current Windows playback defaults. No installation was started.";
+        return false;
+    }
+    QVariantList snapshot{QDateTime::currentMSecsSinceEpoch(), bootEstimate()};
+    for (auto role : captureRoles) {
+        const auto id = currentId(devices.Get(), role, eRender);
+        if (!activeRender(devices.Get(), id) || isVbCableRenderEndpoint(id)) {
+            detail = "Could not save a valid previous playback device for every Windows role. "
+                     "Choose your playback device in Windows or uncheck playback preservation.";
+            return false;
+        }
+        snapshot.append(id);
+    }
+    settings.setValue(playbackKey, snapshot);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        detail = "Could not save your playback defaults. No installation was started.";
+        return false;
+    }
+    return true;
+#else
+    detail = "Playback preservation is Windows-only.";
+    return false;
+#endif
+}
+bool restorePlaybackAfterCableSetup(QString& detail, bool afterReboot) {
+    detail.clear();
+#ifdef _WIN32
+    QSettings settings;
+    settings.setFallbacksEnabled(false);
+    if (!settings.contains(playbackKey)) return true;
+    const auto snapshot = settings.value(playbackKey).toList();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (snapshot.size() != 5 || now < snapshot[0].toLongLong() ||
+        now - snapshot[0].toLongLong() > snapshotLifetime) {
+        clearPlaybackSetupSnapshot();
+        return true;
+    }
+    if (afterReboot && std::llabs(bootEstimate() - snapshot[1].toLongLong()) < 120000)
+        return true;
+    ComScope com;
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IPolicyConfigSRV> policy;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+            CLSCTX_ALL, IID_PPV_ARGS(&devices)))) {
+        detail = "Could not read Windows playback defaults. Open Playback settings to choose your speakers.";
+        if (afterReboot) clearPlaybackSetupSnapshot();
+        return false;
+    }
+    QStringList failed;
+    std::array<QByteArray, 3> expected{};
+    for (size_t i = 0; i < captureRoles.size(); ++i) {
+        const auto role = captureRoles[i];
+        const auto previous = snapshot[i+2].toByteArray();
+        const auto current = currentId(devices.Get(), role, eRender);
+        const auto action = planPlaybackRestore(!current.isEmpty(), current == previous,
+            isVbCableRenderEndpoint(current), activeRender(devices.Get(), previous) &&
+            !isVbCableRenderEndpoint(previous));
+        if (action == RestoreAction::KeepCurrent) continue;
+        if (action == RestoreAction::ManualRecovery) {
+            failed << renderName(devices.Get(), previous);
+            continue;
+        }
+        if (!policy && FAILED(CoCreateInstance(policyClsid, nullptr,
+                CLSCTX_ALL, IID_PPV_ARGS(&policy)))) {
+            failed << renderName(devices.Get(), previous);
+            continue;
+        }
+        if (currentId(devices.Get(), role, eRender) != current) continue;
+        if (!setRole(devices.Get(), policy.Get(), role, previous, eRender))
+            failed << renderName(devices.Get(), previous);
+        else expected[i] = previous;
+    }
+    for (size_t i = 0; i < expected.size(); ++i)
+        if (!expected[i].isEmpty() && currentId(devices.Get(), captureRoles[i], eRender) != expected[i])
+            failed << renderName(devices.Get(), expected[i]);
+    if (afterReboot) clearPlaybackSetupSnapshot();
+    if (!failed.isEmpty()) {
+        failed.removeDuplicates();
+        detail = "Could not restore all previous playback defaults. Select " + failed.join(", ") +
+                 " in Windows Playback settings.";
+        return false;
+    }
+    detail = "Previous playback defaults kept or restored where VB-CABLE replaced them.";
+    return true;
+#else
+    Q_UNUSED(afterReboot);
+    return true;
+#endif
+}
 bool isDefaultCapture(const QByteArray& endpointId){
 #ifdef _WIN32
  ComScope com;ComPtr<IMMDeviceEnumerator> en;if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&en))))return false;auto id=findCapture(en.Get(),endpointId);return !id.empty()&&verify(en.Get(),id);

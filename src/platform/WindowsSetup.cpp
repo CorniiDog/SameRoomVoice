@@ -29,6 +29,41 @@ bool setStartup(bool enabled){
  Q_UNUSED(enabled);return false;
 #endif
 }
+bool restartWindows(QString& detail) {
+#ifdef _WIN32
+ HANDLE token = nullptr;
+ if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
+     detail = "Windows did not allow SameRoomVoice to request a restart.";
+     return false;
+ }
+ TOKEN_PRIVILEGES privileges{};
+ privileges.PrivilegeCount = 1;
+ privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+ TOKEN_PRIVILEGES previous{};
+ DWORD previousSize = sizeof(previous);
+ bool success = false;
+ if (LookupPrivilegeValueW(nullptr, L"SeShutdownPrivilege", &privileges.Privileges[0].Luid)) {
+     SetLastError(ERROR_SUCCESS);
+     if (AdjustTokenPrivileges(token, FALSE, &privileges, sizeof(previous), &previous, &previousSize) &&
+         GetLastError() == ERROR_SUCCESS) {
+         success = ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_MAJOR_APPLICATION |
+             SHTDN_REASON_MINOR_INSTALLATION | SHTDN_REASON_FLAG_PLANNED) != FALSE;
+         AdjustTokenPrivileges(token, FALSE, &previous, 0, nullptr, nullptr);
+     }
+ }
+ CloseHandle(token);
+ if (!success) detail = "Windows could not start a restart. Save your work and restart from the Start menu.";
+ return success;
+#else
+ detail = "Restart Windows from the Start menu.";
+ return false;
+#endif
+}
+void openPlaybackSettings(){
+#ifdef _WIN32
+ QProcess::startDetached("control.exe",{"mmsys.cpl",",,0"});
+#endif
+}
 void openSoundSettings(){
 #ifdef _WIN32
  QProcess::startDetached("control.exe",{"mmsys.cpl",",,1"});

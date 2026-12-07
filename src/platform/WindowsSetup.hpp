@@ -10,4 +10,9 @@ bool isDefaultCapture(const QByteArray& endpointId);
 bool restoreDefaultCapture(QString& detail, bool forgetPreference = false);
 bool resumeDefaultCapture(const QByteArray& endpointId, QString& detail);
 void openSoundSettings();
+void openPlaybackSettings();
+bool rememberPlaybackBeforeCableSetup(QString& detail);
+bool restorePlaybackAfterCableSetup(QString& detail, bool afterReboot = false);
+void clearPlaybackSetupSnapshot();
+bool restartWindows(QString& detail);
 }

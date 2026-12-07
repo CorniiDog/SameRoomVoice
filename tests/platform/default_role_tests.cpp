@@ -16,5 +16,14 @@ int main() {
         srv::mayResumeRole(true,false,true,false) ||
         srv::mayResumeRole(true,false,false,true) ||
         srv::mayResumeRole(false,true,true,true)) return 2;
-    std::cout << "PASS: restore safety and restart preference\n";
+    for (bool known : {false,true})
+        for (bool unchanged : {false,true})
+            for (bool cable : {false,true})
+                for (bool prior : {false,true}) {
+                    auto expected = !known ? RestoreAction::ManualRecovery :
+                        unchanged || !cable ? RestoreAction::KeepCurrent :
+                        prior ? RestoreAction::RestorePrevious : RestoreAction::ManualRecovery;
+                    if (srv::planPlaybackRestore(known,unchanged,cable,prior) != expected) return 3;
+                }
+    std::cout << "PASS: restore safety, playback preservation and restart preference\n";
 }
