@@ -55,7 +55,11 @@ try {
     Write-Host '=== Windows capabilities and session ==='
     Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber | Format-List | Out-String | Write-Host
     Write-Host "Process session: $([Diagnostics.Process]::GetCurrentProcess().SessionId)"
-    Get-WindowsFeature -Name Server-Media-Foundation -ErrorAction Continue | Format-List Name,InstallState | Out-String | Write-Host
+    if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
+        Get-WindowsFeature -Name Server-Media-Foundation -ErrorAction Continue | Format-List Name,InstallState | Out-String | Write-Host
+    } else {
+        Write-Host 'Server feature inspection not available; native MFStartup diagnostic will determine availability.'
+    }
     Write-Host '=== Matrix: normal Qt initialization ==='
     & $probe --diagnose-vbcable
     Write-Host "Normal matrix exit: $LASTEXITCODE"

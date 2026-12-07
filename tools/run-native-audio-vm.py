@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import time
+import uuid
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,7 +74,10 @@ def main():
         templates = TEMPLATES/"vbcable"
     for name in ("srv-guest-bootstrap.ps1","srv-guest-test.ps1"):
         shutil.copyfile(templates/name,payload/name)
-    (payload/"SRV-DISPOSABLE-GUEST.txt").write_text("Disposable SameRoomVoice CI guest only\n")
+    guest_uuid = str(uuid.uuid4())
+    (payload/"SRV-DISPOSABLE-GUEST.txt").write_text(
+        guest_uuid + "\n" if args.mode == "vbcable" else "Disposable SameRoomVoice CI guest only\n",
+        encoding="ascii")
     password = "Srv!" + secrets.token_hex(16) + "aA9"
     answer = (TEMPLATES/"Autounattend.xml.in").read_text().replace("@@PASSWORD@@",password)
     ET.fromstring(answer)
@@ -101,7 +105,7 @@ def main():
         "-no-user-config",
     ]
     if args.mode == "vbcable":
-        cmd.extend(["-smbios", "type=1,manufacturer=QEMU,product=SRV-VBCABLE-CI"])
+        cmd.extend(["-smbios", "type=1,manufacturer=QEMU,product=SRV-VBCABLE-CI", "-uuid", guest_uuid])
     deadline=time.monotonic()+args.timeout
     with hostlog.open("wb") as log:
         vm=subprocess.Popen(cmd,stdout=log,stderr=subprocess.STDOUT)
