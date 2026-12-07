@@ -24,85 +24,30 @@ function Probe([string]$arg) {
 function Assert-DisposableGuest([string]$marker,[bool]$requireMedia) {
     $computer = Get-CimInstance Win32_ComputerSystem
     $product = Get-CimInstance Win32_ComputerSystemProduct
-    $expected = if (Test-Path -LiteralPath $marker) { (Get-Content -LiteralPath $marker -Raw).Trim() } else { '' }
-    $actual = [string]$product.UUID
-    $isUuid = $expected -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}
-    New-Item -ItemType Directory -Path $work | Out-Null
-    Copy-Item "$PSScriptRoot\package" "$work\package" -Recurse
-    Copy-Item "$PSScriptRoot\srv-guest-test.ps1","$PSScriptRoot\SRV-DISPOSABLE-GUEST.txt","$PSScriptRoot\vendor.zip" $work
-    $package = Join-Path $work 'package'
-    $manifest = @(Get-Content "$package\SHA256SUMS.txt")
-    Require ($manifest.Count -eq 1 -and $manifest[0] -match '^([A-Fa-f0-9]{64})  Setup-SameRoomVoice\.exe$') 'Unexpected candidate manifest'
-    $hash = $Matches[1]
-    $setup = Join-Path $package 'Setup-SameRoomVoice.exe'
-    Require ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -eq $hash) 'Candidate hash mismatch'
-    foreach ($name in @('AudioEndpointBuilder','Audiosrv')) {
-        Set-Service -Name $name -StartupType Automatic
-        Start-Service -Name $name
-        Require ((Get-Service $name).Status -eq 'Running') "Audio service unavailable: $name"
-    }
-    Report 'SRV_STAGE: clean guest; installing the actual desktop candidate'
-    Run-Installer $setup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-')
-    $app = Join-Path $env:LOCALAPPDATA 'Programs\SameRoomVoice'
-    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SameRoomVoice.Desktop_is1'
-    $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    $name = 'SameRoomVoice.Desktop'
-    Require ((Test-Path "$app\SameRoomVoice.exe") -and (Test-Path $key)) 'Desktop installation failed'
-    Require ((Get-ItemProperty $run -Name $name).$name -like '*--startup') 'Default sign-in startup missing'
-    Require (!(Test-Path "$app\driver")) 'Unexpected native-driver payload'
-    Probe '--vbcable-missing'
-    # Verify default startup, then opt out through the real installer before
-    # reboot so that the background app cannot race with the transport probe.
-    Run-Installer $setup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/TASKS=')
-    Require (!(Get-ItemProperty $run -Name $name -ErrorAction SilentlyContinue)) 'Startup opt-out failed'
-    $archive = Join-Path $work 'vendor.zip'
-    Require ((Get-Item $archive).Length -le 8MB -and
-        (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -eq 'bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90') 'Vendor archive hash mismatch'
-    $payload = Join-Path $work 'vendor'
-    Expand-Archive -LiteralPath $archive -DestinationPath $payload
-    $vendor = Join-Path $payload 'VBCABLE_Setup_x64.exe'
-    # The Windows build job independently verifies Authenticode on this exact
-    # executable and archive. The guest has no network for online revocation.
-    # The normal guest driver-signing policy remains in effect.
-    Require ((Get-FileHash -LiteralPath $vendor -Algorithm SHA256).Hash -eq
-        '734c35dfa6d98f48782a451633ceb471166ec70d60482fd89a1123d0ee3c4f41') 'Vendor executable hash mismatch'
-    Report 'SRV_STAGE: installing signed official VB-CABLE'
-    Run-Installer $vendor @('-i','-h')
-    (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks.ToString() |
-        Set-Content -LiteralPath "$work\before-boot.txt" -Encoding ascii
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\SRV-CI\srv-guest-test.ps1'
-    # Process-local script policy only, as in Windows Setup bootstrap; no
-    # machine policy, certificate trust or driver security changes.
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\Administrator"
-    $principal = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Administrator" -LogonType Interactive -RunLevel Highest
-    Register-ScheduledTask -TaskName 'SRV-DisposableAudioTest' -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
-    Report 'SRV_STAGE: rebooting only the isolated guest after VB-CABLE setup'
-    & shutdown.exe /r /t 0
-    Require ($LASTEXITCODE -eq 0) 'Guest reboot request failed'
-} catch {
-    try {
-        foreach ($line in (Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 60 -ErrorAction SilentlyContinue)) { Report ([string]$line) }
-        Report ('SRV_RESULT: FAIL bootstrap: ' + $_.Exception.Message)
-    } catch {}
-    throw
-}
-
-    $matchesUuid = $isUuid -and $actual -eq $expected
-    $nameOk = $env:COMPUTERNAME -eq 'SRV-AUDIO-CI'
+    $markerPresent = Test-Path -LiteralPath $marker -PathType Leaf
+    $expectedText = if ($markerPresent) { (Get-Content -LiteralPath $marker -Raw).Trim() } else { '' }
+    $expected = [guid]::Empty
+    $actual = [guid]::Empty
+    $expectedValid = [guid]::TryParseExact($expectedText, 'D', [ref]$expected)
+    $actualValid = [guid]::TryParseExact([string]$product.UUID, 'D', [ref]$actual)
+    $matchesUuid = $markerPresent -and $expectedValid -and $actualValid -and
+        $expected -ne [guid]::Empty -and $actual -eq $expected
     $mediaOk = $true
     if ($requireMedia) {
         $drive = [IO.Path]::GetPathRoot($marker).TrimEnd('\')
         $volume = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$drive'"
-        $mediaOk = $volume.DriveType -eq 5 -and $volume.VolumeName -eq 'SRV_CI'
+        $mediaOk = $null -ne $volume -and $volume.DriveType -eq 5 -and $volume.VolumeName -eq 'SRV_CI'
     }
-    Report "SRV_IDENTITY: computer=$env:COMPUTERNAME manufacturer=$($computer.Manufacturer) model=$($computer.Model) uuidMatches=$matchesUuid mediaMatches=$mediaOk markerPresent=$(Test-Path -LiteralPath $marker)"
-    # The per-run SMBIOS UUID and corresponding marker on read-only host-built
-    # media identify this exact disposable VM, independent of OEM model strings.
-    # On resume the marker copied to the guest disk must still match its UUID.
+    Report "SRV_IDENTITY: computer=$env:COMPUTERNAME manufacturer=$($computer.Manufacturer) model=$($computer.Model) uuidMatches=$matchesUuid mediaMatches=$mediaOk markerPresent=$markerPresent"
+    # A nonempty per-run SMBIOS UUID matching the marker on the host-created
+    # read-only CD identifies the isolated guest. After reboot, the previously
+    # verified marker copied to its disk must still match the same UUID.
     Require ($matchesUuid -and $mediaOk) 'Dedicated disposable guest identity did not match; see SRV_IDENTITY'
 }
+$verifiedGuest = $false
 try {
     Assert-DisposableGuest "$PSScriptRoot\SRV-DISPOSABLE-GUEST.txt" $true
+    $verifiedGuest = $true
     Require (!(Test-Path $work)) 'Guest work directory already exists'
     New-Item -ItemType Directory -Path $work | Out-Null
     Copy-Item "$PSScriptRoot\package" "$work\package" -Recurse
@@ -154,6 +99,7 @@ try {
     $principal = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Administrator" -LogonType Interactive -RunLevel Highest
     Register-ScheduledTask -TaskName 'SRV-DisposableAudioTest' -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
     Report 'SRV_STAGE: rebooting only the isolated guest after VB-CABLE setup'
+    Require $verifiedGuest 'Refusing to reboot an unverified guest'
     & shutdown.exe /r /t 0
     Require ($LASTEXITCODE -eq 0) 'Guest reboot request failed'
 } catch {

@@ -357,7 +357,8 @@ QString vbCableStreamDiagnostic(const QByteArray& endpointId, bool render) {
     UINT32 frames=0;
     hr = client->GetBufferSize(&frames);
     lines << hrText("GetBufferSize",hr);
-    if (SUCCEEDED(hr)) lines << QString("Buffer frames: %1").arg(frames);
+    if (FAILED(hr) || frames == 0) return lines.join('\n');
+    lines << QString("Buffer frames: %1").arg(frames);
     ComPtr<IAudioRenderClient> renderStream;
     ComPtr<IAudioCaptureClient> captureStream;
     if (render) hr = client->GetService(IID_PPV_ARGS(&renderStream));

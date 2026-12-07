@@ -60,6 +60,9 @@ try {
     } else {
         Write-Host 'Server feature inspection not available; native MFStartup diagnostic will determine availability.'
     }
+    # Native exit codes from experimental probes are recorded, not terminating.
+    # The strict round trip below explicitly checks its own exit code.
+    $PSNativeCommandUseErrorActionPreference = $false
     Write-Host '=== Matrix: normal Qt initialization ==='
     & $probe --diagnose-vbcable
     Write-Host "Normal matrix exit: $LASTEXITCODE"

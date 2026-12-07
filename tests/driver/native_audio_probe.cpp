@@ -172,6 +172,8 @@ int main(int argc,char** argv) {
         std::cout<<"Verified render: "<<endpoints.render.description().toStdString()
                  <<"\nVerified capture: "<<endpoints.capture.description().toStdString()<<std::endl;
         if (matrix) {
+            std::cout << "Diagnostic capture endpoint ID: " << endpoints.capture.id().toStdString()
+                      << "\nDiagnostic render endpoint ID: " << endpoints.render.id().toStdString() << std::endl;
             std::cout << "=== Native WASAPI capture ===\n"
                       << srv::vbCableStreamDiagnostic(endpoints.capture.id(),false).toStdString()
                       << "\n=== Native WASAPI playback ===\n"
