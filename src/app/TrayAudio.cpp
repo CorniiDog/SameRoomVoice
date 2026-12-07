@@ -13,6 +13,8 @@
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QTimer>
+#include <QDesktopServices>
+#include <QUrl>
 
 namespace srv {
 namespace {
@@ -29,8 +31,12 @@ constexpr auto missingDriverMessage =
     "The native SameRoomVoice audio endpoints could not be verified. "
     "Install or repair the signed SameRoomVoice driver, or choose VB-CABLE.";
 constexpr auto missingCableMessage =
-    "VB-CABLE is unavailable. Install the standard cable, enable its audio devices, "
-    "or restart Windows after installation. No other playback device will be used.";
+    "VB-CABLE is not installed. Click Audio configuration to set up.";
+constexpr auto unavailableCableMessage =
+    "VB-CABLE audio devices are unavailable. Enable them in Windows or restart after installation.";
+QString cableStatusMessage() {
+    return vbCableInstallation() == CableInstallation::Missing ? missingCableMessage : unavailableCableMessage;
+}
 
 NativeEndpoints endpointsFor(bool vbCable) {
     return vbCable ? findVbCableEndpoints() : findNativeEndpoints();
@@ -45,7 +51,7 @@ void Tray::restore() {
     }
     room_->setText(unprotectSecret(settings_.value("secret").toByteArray()));
     startup_->blockSignals(true);
-    startup_->setChecked(settings_.value("startup", false).toBool());
+    startup_->setChecked(settings_.value("startup", true).toBool());
     startup_->blockSignals(false);
 
     // Legacy cable endpoint settings are not trusted or reused.
@@ -55,11 +61,13 @@ void Tray::restore() {
     vbCable_ = settings_.value("audioBackend", "vbcable").toString() != "internal" ||
                !findNativeEndpoints().available();
     const auto native = endpointsFor(vbCable_);
+    missingCable_ = vbCable_ && !native.available() && vbCableInstallation() == CableInstallation::Missing;
     if (native.available()) {
         renderEndpoint_ = native.render;
         virtualMic_ = native.capture;
     } else {
-        notice_ = vbCable_ ? missingCableMessage : missingDriverMessage;
+        // The missing-cable instruction is displayed in audioStatus_, not twice.
+        notice_ = vbCable_ ? (missingCable_ ? QString{} : cableStatusMessage()) : QString::fromLatin1(missingDriverMessage);
     }
     if (!physical_.isNull() && native.available()) {
         if (vbCable_) {
@@ -88,7 +96,7 @@ void Tray::applyAudio(const QAudioDevice& input, bool vbCable) {
     }
     const auto native = endpointsFor(vbCable);
     if (!native.available()) {
-        QMessageBox::warning(&panel_, "Audio setup", vbCable ? missingCableMessage : missingDriverMessage);
+        QMessageBox::warning(&panel_, "Audio setup", vbCable ? cableStatusMessage() : QString::fromLatin1(missingDriverMessage));
         return;
     }
     if (input.isNull() || !isExternalCaptureEndpoint(input.id())) {
@@ -105,6 +113,7 @@ void Tray::applyAudio(const QAudioDevice& input, bool vbCable) {
         }
     }
     vbCable_ = vbCable;
+    missingCable_ = false;
     physical_ = input;
     renderEndpoint_ = native.render;
     virtualMic_ = native.capture;
@@ -205,9 +214,10 @@ void Tray::setupAudio(bool manual) {
     auto updateAvailability = [&] {
         const bool cable = !diagnostics_ && backend.currentData().toBool();
         const bool available = diagnostics_ || endpointsFor(cable).available();
+        if (cable && vbCable_) missingCable_ = !available && vbCableInstallation() == CableInstallation::Missing;
         hint.setText(diagnostics_ ? "No output device will be opened and recording defaults are unchanged." :
             cable ? (available ? "Select CABLE Output in Discord. Windows recording defaults are unchanged."
-                               : missingCableMessage)
+                               : cableStatusMessage())
                   : (available ? "Internal endpoints selected automatically; recording defaults are configured."
                                : missingDriverMessage));
         buttons.button(QDialogButtonBox::Ok)->setEnabled(!inputs.empty() && available);
@@ -247,7 +257,13 @@ void Tray::setupAudio(bool manual) {
         if (finished) {
             QMessageBox::information(&dialog, "VB-CABLE", detail);
         } else {
-            QMessageBox::warning(&dialog, "VB-CABLE", detail);
+            QMessageBox failed(QMessageBox::Warning, "VB-CABLE", detail,
+                QMessageBox::Ok, &dialog);
+            failed.setTextFormat(Qt::PlainText);
+            auto* manual = failed.addButton("Official download page", QMessageBox::ActionRole);
+            failed.exec();
+            if (failed.clickedButton() == manual)
+                QDesktopServices::openUrl(QUrl("https://vb-audio.com/Cable/"));
             const QSignalBlocker blocker(&backend);
             backend.setCurrentIndex(!vbCable_ && backend.count() > 1 ? 1 : 0);
         }

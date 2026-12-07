@@ -206,7 +206,7 @@ bool extractPackage(const QByteArray& bytes, const QDir& destination) {
     return true;
 }
 
-bool verifyPublisher(const std::wstring& path) {
+bool verifyPublisher(const std::wstring& path, QString& detail) {
     WINTRUST_FILE_INFO file{};
     file.cbStruct = sizeof(file);
     file.pcwszFilePath = path.c_str();
@@ -221,6 +221,7 @@ bool verifyPublisher(const std::wstring& path) {
     GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
     const LONG status = WinVerifyTrust(nullptr, &policy, &trust);
     bool allowed = false;
+    QString publisherName;
     if (status == ERROR_SUCCESS) {
         const auto* provider = WTHelperProvDataFromStateData(trust.hWVTStateData);
         auto* signer = provider ? WTHelperGetProvSignerFromChain(
@@ -230,7 +231,8 @@ bool verifyPublisher(const std::wstring& path) {
             std::array<wchar_t, 512> name{};
             const DWORD count = CertGetNameStringW(cert->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE,
                 0, nullptr, name.data(), static_cast<DWORD>(name.size()));
-            if (count > 1 && count < name.size()) {
+            if (count > 1 && count <= name.size()) {
+                publisherName = QString::fromWCharArray(name.data()).left(160);
                 for (const auto* publisher : {L"Vincent Burel", L"VB-Audio Software", L"VB-AUDIO"})
                     if (_wcsicmp(name.data(), publisher) == 0) allowed = true;
             }
@@ -238,6 +240,15 @@ bool verifyPublisher(const std::wstring& path) {
     }
     trust.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust(nullptr, &policy, &trust);
+    if (status != ERROR_SUCCESS) {
+        detail = QString("Windows could not verify the VB-CABLE installer signature (0x%1). "
+                         "Automatic setup was stopped. Use the official download page for vendor guidance.")
+                     .arg(static_cast<quint32>(status), 8, 16, QLatin1Char('0'));
+    } else if (!allowed) {
+        detail = "The installer has a valid Windows signature, but its publisher is not recognized: " +
+                 (publisherName.isEmpty() ? QString("Unknown") : publisherName) +
+                 ". Automatic setup was stopped.";
+    }
     return allowed;
 }
 #endif
@@ -265,10 +276,11 @@ bool launchVbCableInstaller(QWidget* parent, QString& detail, bool removing) {
     }
     const auto setup = QDir(temp.path()).filePath("VBCABLE_Setup_x64.exe");
     const auto executable = QDir::toNativeSeparators(setup).toStdWString();
-    if (!QFileInfo(setup).isFile() || !verifyPublisher(executable)) {
-        detail = "The VB-CABLE installer signature or publisher could not be verified.";
+    if (!QFileInfo(setup).isFile()) {
+        detail = "The expected VB-CABLE setup executable was not found.";
         return false;
     }
+    if (!verifyPublisher(executable, detail)) return false;
     // Recheck the intended operation immediately before launching vendor setup.
     // Do not install over an existing driver or remove an uncertain device.
     const auto presence = vbCableInstallation();

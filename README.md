@@ -47,7 +47,7 @@ SameRoomVoice remembers your selection after audio starts successfully. VB-CABLE
 3. Enter the same code on each computer and click **Connect**.
 4. Join your voice call as usual.
 
-You do not need to keep the computer that generated the code online. Any participant can disconnect at any time.
+You do not need to keep the computer that generated the code online. Any participant can disconnect at any time. Automatically joining a saved room is enabled by default for new settings; uncheck it to prevent automatic microphone sharing on launch. A saved room and working audio configuration are required.
 
 ## How it works
 
@@ -78,7 +78,7 @@ For a local raw/filtered recording comparison, run `Start-Diagnostics.cmd` in th
 - Filtering may not remove every nearby voice and can also affect your own voice.
 - The current audio processing adds a 40 ms scheduling delay before other audio latency. The long-term goal is less than 30 ms total added latency.
 - The implementation currently supports up to eight simultaneous filter references and buffers up to 64 peer streams.
-- Experimental synchronization options are off by default. Physical microphone, LAN, and long-duration testing are still required.
+- Experimental delay alignment and clock correction are enabled by default in normal mode; clock correction takes priority for each peer once ready, with delay alignment as a fallback. Both can be disabled independently. Prior delay-alignment testing showed degraded overlap performance; real-room combined behavior is unverified.
 - The experimental native driver is deferred and excluded from the normal installer.
 
 ## For developers
