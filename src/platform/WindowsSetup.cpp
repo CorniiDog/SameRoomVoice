@@ -3,6 +3,8 @@
 #include <QSettings>
 #include <QDir>
 #include <QProcess>
+#include <QDesktopServices>
+#include <QUrl>
 #ifdef _WIN32
 #include <windows.h>
 #include <wincrypt.h>
@@ -62,6 +64,13 @@ bool restartWindows(QString& detail) {
 void openPlaybackSettings(){
 #ifdef _WIN32
  QProcess::startDetached("control.exe",{"mmsys.cpl",",,0"});
+#endif
+}
+bool openMicrophonePrivacySettings() {
+#ifdef _WIN32
+ return QDesktopServices::openUrl(QUrl("ms-settings:privacy-microphone"));
+#else
+ return false;
 #endif
 }
 void openSoundSettings(){

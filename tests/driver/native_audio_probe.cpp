@@ -2,6 +2,7 @@
 // Opens only verified SRV endpoints; never opens speakers or a physical microphone.
 #include "platform/windows/NativeEndpoints.hpp"
 #include "platform/windows/VbCableInstaller.hpp"
+#include "platform/windows/MicrophonePrivacy.hpp"
 #include <QCoreApplication>
 #include <QAudioSource>
 #include <QAudioSink>
@@ -108,6 +109,12 @@ void verify(const std::vector<double>& expected,const std::vector<double>& got,c
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
+    if (app.arguments().contains("--microphone-privacy-denied") ||
+        app.arguments().contains("--microphone-privacy-not-denied")) {
+        const bool denied = srv::microphonePrivacyDenied();
+        std::cout << "Microphone privacy: " << (denied ? "Explicitly denied" : "No explicit denial detected") << std::endl;
+        return denied == app.arguments().contains("--microphone-privacy-denied") ? 0 : 1;
+    }
     if (app.arguments().contains("--list")) {
         std::cout << srv::audioEndpointReport().toStdString() << std::endl;
         return 0;

@@ -153,9 +153,23 @@ jobs:
         run: |
           Set-Content -Path dist/Start-Diagnostics.cmd -Encoding ascii -Value '@echo off','cd /d "%~dp0"','start "" "%~dp0SameRoomVoice.exe" --diagnostics'
           Copy-Item docs/DIAGNOSTICS.md dist/
-      - name: Hosted VB-CABLE integration diagnostic (reboot not available)
+      - name: Verify guest PowerShell syntax and identity fixtures (5.1)
         if: "!inputs.native_lab"
-        continue-on-error: true
+        shell: powershell
+        run: |
+          ./packaging/windows/validate-vbcable-guest-scripts.ps1
+          foreach ($file in @('packaging/windows/ci-capture-consent.ps1','packaging/windows/test-vbcable-integration.ps1')) {
+            $tokens = $null
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { $errors | Format-List; throw "Parser failed: $file" }
+          }
+      - name: Verify guest PowerShell syntax and identity fixtures (7)
+        if: "!inputs.native_lab"
+        shell: pwsh
+        run: ./packaging/windows/validate-vbcable-guest-scripts.ps1
+      - name: Real VB-CABLE integration with disposable account capture consent
+        if: "!inputs.native_lab"
         shell: pwsh
         run: ./packaging/windows/test-vbcable-integration.ps1
       - name: Build and test regular Windows installer

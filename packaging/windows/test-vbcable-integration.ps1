@@ -6,6 +6,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') {
     throw 'Refusing to install a driver outside a disposable GitHub-hosted Windows x64 runner.'
 }
+. "$PSScriptRoot/ci-capture-consent.ps1"
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $probe = Join-Path $root 'dist/srv_native_audio_probe.exe'
 $env:PATH = "$env:QT_ROOT_DIR/bin;$env:PATH"
@@ -22,6 +23,7 @@ function Report {
 }
 $work = Join-Path $env:RUNNER_TEMP ('srv-real-cable-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $work | Out-Null
+$consent = @()
 try {
     foreach ($name in @('AudioEndpointBuilder','Audiosrv')) {
         Set-Service -Name $name -StartupType Automatic
@@ -52,12 +54,22 @@ try {
     Start-Sleep -Seconds 8
     Report
     Probe '--vbcable-present'
+    # The hosted runner defaults to Deny. The application uses the exact
+    # same read-only consent detector as the diagnostic probe.
+    & $probe --microphone-privacy-denied
+    $wasDenied = $LASTEXITCODE -eq 0
+    $consent = @(Set-CiCaptureConsent)
+    Probe '--microphone-privacy-not-denied'
     Probe '--vbcable'
     Write-Host 'PASS: fresh official VB-CABLE installation and actual audio sample round trip.'
+    Restore-CiCaptureConsent $consent
+    $consent = @()
+    if ($wasDenied) { Probe '--microphone-privacy-denied' }
 } catch {
     Report
     throw
 } finally {
-    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    try { Restore-CiCaptureConsent $consent }
+    finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 }
 # Retain cable for the next desktop installer test; GitHub disposes of the VM.

@@ -20,8 +20,9 @@ function Probe([string]$arg,[string]$dir=$app,[bool]$strict=$true) {
     $stdout = Join-Path $work 'probe.stdout'
     $stderr = Join-Path $work 'probe.stderr'
     $p = Start-Process -FilePath $probe -WorkingDirectory $dir -ArgumentList $arg -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    Require ($p.WaitForExit(90000)) "Probe timed out: $arg"
+    Require ($p.WaitForExit(180000)) "Probe timed out: $arg"
     foreach ($line in (Get-Content $stdout,$stderr)) { Report ([string]$line) }
+    Report "SRV_PROBE: $arg exit=$($p.ExitCode)"
     if ($strict) { Require ($p.ExitCode -eq 0) "Probe failed: $arg" }
 }
 function DeviceReport {
@@ -30,10 +31,35 @@ function DeviceReport {
     foreach ($line in ($report -split "\r?\n")) { Report $line }
     Probe '--list' $app $false
 }
-try {
+function Assert-DisposableGuest([string]$marker,[bool]$requireMedia) {
     $computer = Get-CimInstance Win32_ComputerSystem
-    Require ($env:COMPUTERNAME -eq 'SRV-AUDIO-CI' -and $computer.Manufacturer -eq 'QEMU' -and
-        $computer.Model -eq 'SRV-VBCABLE-CI' -and (Test-Path "$work\SRV-DISPOSABLE-GUEST.txt")) 'Not the dedicated guest'
+    $product = Get-CimInstance Win32_ComputerSystemProduct
+    $markerPresent = Test-Path -LiteralPath $marker -PathType Leaf
+    $expectedText = if ($markerPresent) { (Get-Content -LiteralPath $marker -Raw).Trim() } else { '' }
+    $expected = [guid]::Empty
+    $actual = [guid]::Empty
+    $expectedValid = [guid]::TryParseExact($expectedText, 'D', [ref]$expected)
+    $actualValid = [guid]::TryParseExact([string]$product.UUID, 'D', [ref]$actual)
+    $matchesUuid = $markerPresent -and $expectedValid -and $actualValid -and
+        $expected -ne [guid]::Empty -and $actual -eq $expected
+    $mediaOk = $true
+    if ($requireMedia) {
+        $drive = [IO.Path]::GetPathRoot($marker).TrimEnd('\')
+        $volume = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$drive'"
+        $mediaOk = $null -ne $volume -and $volume.DriveType -eq 5 -and $volume.VolumeName -eq 'SRV_CI'
+    }
+    Report "SRV_IDENTITY: computer=$env:COMPUTERNAME manufacturer=$($computer.Manufacturer) model=$($computer.Model) uuidMatches=$matchesUuid mediaMatches=$mediaOk markerPresent=$markerPresent"
+    # A nonempty per-run SMBIOS UUID matching the marker on the host-created
+    # read-only CD identifies the isolated guest. After reboot, the previously
+    # verified marker copied to its disk must still match the same UUID.
+    Require ($matchesUuid -and $mediaOk) 'Dedicated disposable guest identity did not match; see SRV_IDENTITY'
+}
+$verifiedGuest = $false
+$consent = @()
+try {
+    Assert-DisposableGuest "$work\SRV-DISPOSABLE-GUEST.txt" $false
+    $verifiedGuest = $true
+    . "$work\ci-capture-consent.ps1"
     Unregister-ScheduledTask -TaskName 'SRV-DisposableAudioTest' -Confirm:$false
     $before = [long](Get-Content -LiteralPath "$work\before-boot.txt")
     $after = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks
@@ -47,6 +73,9 @@ try {
     Require (!(Get-Process SameRoomVoice -ErrorAction SilentlyContinue)) 'Unexpected startup application before audio test'
     DeviceReport
     Probe '--vbcable-present'
+    $consent = @(Set-CiCaptureConsent)
+    Report 'SRV_STAGE: enabled capture only for the verified disposable guest account'
+    Probe '--microphone-privacy-not-denied'
     Probe '--vbcable'
     # Repair the actual installed executable and repeat audio after repair.
     $setup = Join-Path $work 'package\Setup-SameRoomVoice.exe'
@@ -65,15 +94,20 @@ try {
         !(Get-ItemProperty $run -Name $name -ErrorAction SilentlyContinue)) 'Desktop uninstall did not remove owned files/registration'
     Probe '--vbcable-present' $verifyDir
     Probe '--vbcable' $verifyDir
+    Restore-CiCaptureConsent $consent
+    $consent = @()
     Report 'SRV_RESULT: PASS vbcable reboot, installed PCM round trip, repair and uninstall'
 } catch {
     $message = $_.Exception.Message
-    try { DeviceReport } catch {}
+    if ($verifiedGuest) { try { DeviceReport } catch {} }
     try {
         foreach ($line in (Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 80 -ErrorAction SilentlyContinue)) { Report ([string]$line) }
         Report ("SRV_RESULT: FAIL " + $message)
     } catch {}
     throw
 } finally {
-    & shutdown.exe /s /t 0
+    if ($verifiedGuest) {
+        try { if ($consent.Count) { Restore-CiCaptureConsent $consent } }
+        finally { & shutdown.exe /s /t 0 }
+    }
 }

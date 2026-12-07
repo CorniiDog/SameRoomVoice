@@ -2,6 +2,7 @@
 #include "platform/WindowsSetup.hpp"
 #include "platform/windows/NativeEndpoints.hpp"
 #include "platform/windows/VbCableInstaller.hpp"
+#include "platform/windows/MicrophonePrivacy.hpp"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -46,6 +47,23 @@ QString cableStatusMessage() {
 NativeEndpoints endpointsFor(bool vbCable) {
     return vbCable ? findVbCableEndpoints() : findNativeEndpoints();
 }
+}
+
+void Tray::showMicrophonePermissionWarning() {
+    notice_ = microphonePrivacyMessage();
+    if (microphonePermissionPopupShown_) return;
+    microphonePermissionPopupShown_ = true;
+    // Avoid recursively opening a modal dialog from the periodic refresh timer.
+    QTimer::singleShot(0, this, [this] {
+        if (!microphonePrivacyDenied()) { microphonePermissionPopupShown_ = false; return; }
+        QMessageBox warning(QMessageBox::Warning, "Microphone access not configured",
+                            microphonePrivacyMessage(), QMessageBox::Close, &panel_);
+        auto* settings = warning.addButton("Open microphone privacy settings", QMessageBox::ActionRole);
+        warning.exec();
+        if (warning.clickedButton() == settings && !openMicrophonePrivacySettings())
+            QMessageBox::information(&panel_, "Microphone settings",
+                "Open Windows Settings > Privacy & security > Microphone (Windows 10: Privacy > Microphone).");
+    });
 }
 
 void Tray::restore() {
@@ -93,6 +111,10 @@ void Tray::restore() {
         }
     }
     if (!physical_.isNull() && native.available()) {
+        if (microphonePrivacyDenied()) {
+            showMicrophonePermissionWarning();
+            return;
+        }
         if (vbCable_) {
             QString detail;
             if (!restoreDefaultCapture(detail, true)) {
@@ -109,6 +131,13 @@ void Tray::restore() {
 }
 
 void Tray::applyAudio(const QAudioDevice& input, bool vbCable) {
+    // A deliberate user retry may show the warning again; a timer never spams it.
+    microphonePermissionPopupShown_ = false;
+    if (microphonePrivacyDenied()) {
+        showMicrophonePermissionWarning();
+        refresh();
+        return;
+    }
     if (diagnostics_) {
         if (recording_ || comparisonPending_ || input.isNull() || !isExternalCaptureEndpoint(input.id())) return;
         physical_ = input;
@@ -154,6 +183,13 @@ void Tray::handleAudioConfigured(quint64 request, bool success) {
     const bool join = autoJoin_;
     changeDefaults_ = autoJoin_ = false;
     previouslyReady_ = success && engine_.audioReady();
+    if (previouslyReady_) microphonePermissionPopupShown_ = false;
+    if (!previouslyReady_ && microphonePrivacyDenied()) {
+        if (!diagnostics_) { QString recovery; restoreDefaultCapture(recovery); }
+        showMicrophonePermissionWarning();
+        refresh();
+        return;
+    }
     if (diagnostics_) {
         notice_ = previouslyReady_ ? "Diagnostic audio ready. Connect to a room or record a local comparison." : "Diagnostic microphone could not be opened.";
         refresh();
@@ -189,6 +225,12 @@ void Tray::checkAudioFailure() {
     if (pendingAudioRequest_) return;
     const bool ready = engine_.audioReady();
     if (previouslyReady_ && !ready) {
+        if (microphonePrivacyDenied()) {
+            previouslyReady_ = false;
+            if (!diagnostics_) { QString recovery; restoreDefaultCapture(recovery); }
+            showMicrophonePermissionWarning();
+            return;
+        }
         if (diagnostics_) {
             notice_ = "Diagnostic microphone stopped. Reconfigure audio.";
             previouslyReady_ = false;
@@ -253,6 +295,7 @@ void Tray::setupAudio(bool manual) {
                 "\nVirtual microphone: " + pair.capture.description() : cableStatusMessage())
                   : (available ? QString("Internal audio endpoints detected.") : QString(missingDriverMessage));
         if (inputs.empty()) message += "\nNo eligible recording device found. View detected devices for details.";
+        if (microphonePrivacyDenied()) message += "\n" + microphonePrivacyMessage();
         hint.setText(message);
         buttons.button(QDialogButtonBox::Ok)->setEnabled(!inputs.empty() && available);
     };
@@ -264,7 +307,8 @@ void Tray::setupAudio(bool manual) {
     QPushButton details("View detected devices");
     QPushButton soundSettings("Open Windows Recording settings");
     QPushButton playbackSettings("Open Windows Playback settings");
-    for (auto* button : {&rescan, &details, &soundSettings, &playbackSettings}) {
+    QPushButton privacySettings("Open microphone privacy settings");
+    for (auto* button : {&rescan, &details, &soundSettings, &playbackSettings, &privacySettings}) {
         button->setAutoDefault(false);
         button->setDefault(false);
     }
@@ -272,6 +316,12 @@ void Tray::setupAudio(bool manual) {
     layout.addRow(&details);
     layout.addRow(&soundSettings);
     layout.addRow(&playbackSettings);
+    layout.addRow(&privacySettings);
+    connect(&privacySettings, &QPushButton::clicked, &dialog, [&] {
+        if (!openMicrophonePrivacySettings())
+            QMessageBox::information(&dialog, "Microphone settings",
+                "Open Windows Settings > Privacy & security > Microphone (Windows 10: Privacy > Microphone).");
+    });
     connect(&soundSettings, &QPushButton::clicked, &dialog, [] { openSoundSettings(); });
     connect(&playbackSettings, &QPushButton::clicked, &dialog, [] { openPlaybackSettings(); });
     connect(&rescan, &QPushButton::clicked, &dialog, updateAvailability);
@@ -293,7 +343,10 @@ void Tray::setupAudio(bool manual) {
         auto* copy = reportButtons.addButton("Copy device report", QDialogButtonBox::ActionRole);
         auto* reload = reportButtons.addButton("Refresh", QDialogButtonBox::ActionRole);
         reportLayout.addWidget(&reportButtons);
-        auto load = [&] { deviceList.setPlainText(audioEndpointReport()); };
+        auto load = [&] {
+            deviceList.setPlainText(QString("Microphone privacy: %1\n\n")
+                .arg(microphonePrivacyDenied() ? "Explicitly denied" : "No explicit denial detected") + audioEndpointReport());
+        };
         connect(copy, &QPushButton::clicked, &report, [&] {
             QApplication::clipboard()->setText(deviceList.toPlainText());
         });

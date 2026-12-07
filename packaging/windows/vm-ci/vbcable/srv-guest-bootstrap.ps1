@@ -21,14 +21,37 @@ function Probe([string]$arg) {
     foreach ($line in (Get-Content $stdout,$stderr)) { Report ([string]$line) }
     Require ($p.ExitCode -eq 0) "Probe failed: $arg"
 }
-try {
+function Assert-DisposableGuest([string]$marker,[bool]$requireMedia) {
     $computer = Get-CimInstance Win32_ComputerSystem
-    Require ($env:COMPUTERNAME -eq 'SRV-AUDIO-CI' -and $computer.Manufacturer -eq 'QEMU' -and
-        $computer.Model -eq 'SRV-VBCABLE-CI' -and (Test-Path "$PSScriptRoot\SRV-DISPOSABLE-GUEST.txt") -and
-        !(Test-Path $work)) 'Not the dedicated fresh VB-CABLE QEMU guest'
+    $product = Get-CimInstance Win32_ComputerSystemProduct
+    $markerPresent = Test-Path -LiteralPath $marker -PathType Leaf
+    $expectedText = if ($markerPresent) { (Get-Content -LiteralPath $marker -Raw).Trim() } else { '' }
+    $expected = [guid]::Empty
+    $actual = [guid]::Empty
+    $expectedValid = [guid]::TryParseExact($expectedText, 'D', [ref]$expected)
+    $actualValid = [guid]::TryParseExact([string]$product.UUID, 'D', [ref]$actual)
+    $matchesUuid = $markerPresent -and $expectedValid -and $actualValid -and
+        $expected -ne [guid]::Empty -and $actual -eq $expected
+    $mediaOk = $true
+    if ($requireMedia) {
+        $drive = [IO.Path]::GetPathRoot($marker).TrimEnd('\')
+        $volume = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$drive'"
+        $mediaOk = $null -ne $volume -and $volume.DriveType -eq 5 -and $volume.VolumeName -eq 'SRV_CI'
+    }
+    Report "SRV_IDENTITY: computer=$env:COMPUTERNAME manufacturer=$($computer.Manufacturer) model=$($computer.Model) uuidMatches=$matchesUuid mediaMatches=$mediaOk markerPresent=$markerPresent"
+    # A nonempty per-run SMBIOS UUID matching the marker on the host-created
+    # read-only CD identifies the isolated guest. After reboot, the previously
+    # verified marker copied to its disk must still match the same UUID.
+    Require ($matchesUuid -and $mediaOk) 'Dedicated disposable guest identity did not match; see SRV_IDENTITY'
+}
+$verifiedGuest = $false
+try {
+    Assert-DisposableGuest "$PSScriptRoot\SRV-DISPOSABLE-GUEST.txt" $true
+    $verifiedGuest = $true
+    Require (!(Test-Path $work)) 'Guest work directory already exists'
     New-Item -ItemType Directory -Path $work | Out-Null
     Copy-Item "$PSScriptRoot\package" "$work\package" -Recurse
-    Copy-Item "$PSScriptRoot\srv-guest-test.ps1","$PSScriptRoot\SRV-DISPOSABLE-GUEST.txt","$PSScriptRoot\vendor.zip" $work
+    Copy-Item "$PSScriptRoot\srv-guest-test.ps1","$PSScriptRoot\SRV-DISPOSABLE-GUEST.txt","$PSScriptRoot\vendor.zip","$PSScriptRoot\ci-capture-consent.ps1" $work
     $package = Join-Path $work 'package'
     $manifest = @(Get-Content "$package\SHA256SUMS.txt")
     Require ($manifest.Count -eq 1 -and $manifest[0] -match '^([A-Fa-f0-9]{64})  Setup-SameRoomVoice\.exe$') 'Unexpected candidate manifest'
@@ -76,6 +99,7 @@ try {
     $principal = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Administrator" -LogonType Interactive -RunLevel Highest
     Register-ScheduledTask -TaskName 'SRV-DisposableAudioTest' -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
     Report 'SRV_STAGE: rebooting only the isolated guest after VB-CABLE setup'
+    Require $verifiedGuest 'Refusing to reboot an unverified guest'
     & shutdown.exe /r /t 0
     Require ($LASTEXITCODE -eq 0) 'Guest reboot request failed'
 } catch {
