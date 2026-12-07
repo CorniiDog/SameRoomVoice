@@ -18,6 +18,8 @@
 #include <QTextEdit>
 #include <QClipboard>
 #include <QApplication>
+#include <QPlainTextEdit>
+#include <QCheckBox>
 
 namespace srv {
 namespace {
@@ -51,6 +53,14 @@ void Tray::restore() {
         startup_->setEnabled(false);
         notice_ = "Select a microphone to begin driverless diagnostics. Room connection and recording are opt-in.";
         return;
+    }
+    QString playbackDetail;
+    if (!restorePlaybackAfterCableSetup(playbackDetail, true)) {
+        QMessageBox recovery(QMessageBox::Warning, "Playback devices", playbackDetail,
+                             QMessageBox::Ok, &panel_);
+        auto* playback = recovery.addButton("Open Playback settings", QMessageBox::ActionRole);
+        recovery.exec();
+        if (recovery.clickedButton() == playback) openPlaybackSettings();
     }
     room_->setText(unprotectSecret(settings_.value("secret").toByteArray()));
     startup_->blockSignals(true);
@@ -252,21 +262,45 @@ void Tray::setupAudio(bool manual) {
     layout.addRow(&support);
     QPushButton rescan("Refresh audio devices");
     QPushButton details("View detected devices");
-    QPushButton soundSettings("Open Windows Sound settings");
+    QPushButton soundSettings("Open Windows Recording settings");
+    QPushButton playbackSettings("Open Windows Playback settings");
+    for (auto* button : {&rescan, &details, &soundSettings, &playbackSettings}) {
+        button->setAutoDefault(false);
+        button->setDefault(false);
+    }
     layout.addRow(&rescan);
     layout.addRow(&details);
     layout.addRow(&soundSettings);
+    layout.addRow(&playbackSettings);
     connect(&soundSettings, &QPushButton::clicked, &dialog, [] { openSoundSettings(); });
+    connect(&playbackSettings, &QPushButton::clicked, &dialog, [] { openPlaybackSettings(); });
     connect(&rescan, &QPushButton::clicked, &dialog, updateAvailability);
     connect(&devices, &QMediaDevices::audioInputsChanged, &dialog, updateAvailability);
     connect(&devices, &QMediaDevices::audioOutputsChanged, &dialog, updateAvailability);
     connect(&details, &QPushButton::clicked, &dialog, [&] {
-        QMessageBox report(QMessageBox::Information, "Detected audio devices",
-            "Windows audio endpoint discovery results:", QMessageBox::Ok, &dialog);
-        report.setDetailedText(audioEndpointReport());
-        auto* copy = report.addButton("Copy device report", QMessageBox::ActionRole);
+        QDialog report(&dialog);
+        report.setWindowTitle("Detected audio devices");
+        report.resize(620, 420);
+        QVBoxLayout reportLayout(&report);
+        QLabel introduction("Windows audio devices and SameRoomVoice's detection results:");
+        introduction.setWordWrap(true);
+        reportLayout.addWidget(&introduction);
+        QPlainTextEdit deviceList;
+        deviceList.setReadOnly(true);
+        deviceList.setPlainText("Reading Windows audio devices...");
+        reportLayout.addWidget(&deviceList, 1);
+        QDialogButtonBox reportButtons(QDialogButtonBox::Close);
+        auto* copy = reportButtons.addButton("Copy device report", QDialogButtonBox::ActionRole);
+        auto* reload = reportButtons.addButton("Refresh", QDialogButtonBox::ActionRole);
+        reportLayout.addWidget(&reportButtons);
+        auto load = [&] { deviceList.setPlainText(audioEndpointReport()); };
+        connect(copy, &QPushButton::clicked, &report, [&] {
+            QApplication::clipboard()->setText(deviceList.toPlainText());
+        });
+        connect(reload, &QPushButton::clicked, &report, load);
+        connect(&reportButtons, &QDialogButtonBox::rejected, &report, &QDialog::reject);
+        QTimer::singleShot(0, &report, load);
         report.exec();
-        if (report.clickedButton() == copy) QApplication::clipboard()->setText(audioEndpointReport());
     });
     auto updateBackend = [&] {
         updateAvailability();
@@ -286,6 +320,9 @@ void Tray::setupAudio(bool manual) {
         prompt.setTextFormat(Qt::RichText);
         prompt.setTextInteractionFlags(Qt::TextBrowserInteraction);
         prompt.setDefaultButton(QMessageBox::No);
+        auto* preserve = new QCheckBox("Keep my previous Windows speaker / playback defaults");
+        preserve->setChecked(true);
+        prompt.setCheckBox(preserve);
         if (prompt.exec() != QMessageBox::Yes) {
             const QSignalBlocker blocker(&backend);
             backend.setCurrentIndex(!vbCable_ && backend.count() > 1 ? 1 : 0);
@@ -293,12 +330,38 @@ void Tray::setupAudio(bool manual) {
             return;
         }
         QString detail;
-        // Ownership is recorded only when we observed absence before launching
-        // setup and a single identifiable device after it returns.
+        const bool keepPlayback = preserve->isChecked();
+        if (keepPlayback && !rememberPlaybackBeforeCableSetup(detail)) {
+            QMessageBox::warning(&dialog, "Playback devices", detail);
+            return;
+        }
+        if (!keepPlayback) clearPlaybackSetupSnapshot();
         const bool finished = installVbCable(&dialog, detail);
+        QString playbackDetail;
+        const bool playbackOk = !keepPlayback || restorePlaybackAfterCableSetup(playbackDetail);
+        if (!finished) clearPlaybackSetupSnapshot();
         if (finished) {
-            QMessageBox::information(&dialog, "VB-CABLE", detail);
+            if (keepPlayback && !playbackDetail.isEmpty()) detail += "\n\n" + playbackDetail;
+            if (keepPlayback) detail += "\n\nPlayback preservation will be checked once again after restarting (within 24 hours).";
+            QMessageBox complete(playbackOk ? QMessageBox::Information : QMessageBox::Warning,
+                                 "VB-CABLE setup", detail, QMessageBox::NoButton, &dialog);
+            complete.setTextFormat(Qt::PlainText);
+            auto* restart = complete.addButton("Restart Windows", QMessageBox::ActionRole);
+            auto* later = complete.addButton("Restart later", QMessageBox::RejectRole);
+            auto* playback = complete.addButton("Open Playback settings", QMessageBox::ActionRole);
+            complete.setDefaultButton(later);
+            complete.exec();
+            if (complete.clickedButton() == playback) openPlaybackSettings();
+            if (complete.clickedButton() == restart &&
+                QMessageBox::question(&dialog, "Restart Windows?",
+                    "Save your work before restarting. Restart Windows now?",
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) {
+                QString restartDetail;
+                if (!restartWindows(restartDetail))
+                    QMessageBox::warning(&dialog, "Restart Windows", restartDetail);
+            }
         } else {
+            if (!playbackOk) detail += "\n\n" + playbackDetail;
             QMessageBox failed(QMessageBox::Warning, "VB-CABLE", detail,
                 QMessageBox::Ok, &dialog);
             failed.setTextFormat(Qt::PlainText);
