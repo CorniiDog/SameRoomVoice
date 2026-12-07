@@ -2,7 +2,7 @@
 
 **Do not change Secure Boot, TPM, BitLocker or driver signing settings.** This package is an ordinary user-mode application, not the final virtual microphone product. It needs no administrator rights and installs no driver.
 
-Download the successful main build's **SameRoomVoice-driverless-diagnostics** artifact, extract the entire ZIP to a local directory, and double-click Start-Diagnostics.cmd (or run SameRoomVoice.exe --diagnostics). Keep Qt DLLs and plugin directories next to the EXE. Windows may display publisher reputation warnings for the unsigned application; verify the repository and exact build first, and respect local security policy.
+Install the regular **SameRoomVoice-Windows-x64** package, then double-click Start-Diagnostics.cmd in the installed application directory (or run SameRoomVoice.exe --diagnostics). Keep Qt DLLs and plugin directories next to the EXE. Windows may display publisher reputation warnings for the unsigned application; verify the repository and exact build first, and respect local security policy.
 
 1. Close any existing SameRoomVoice process. Open Audio configuration and choose a physical microphone. Current capture supports 48 kHz mono/stereo float, PCM16 or PCM32.
 2. On two PCs in the same trusted LAN, generate a room code on one and manually enter it on the other. Click Connect on both. Allow only intended private LAN traffic if Windows prompts. Confirm the peer count on each PC. Raw audio is shared while connected, even if other voice apps are muted.

@@ -4,19 +4,14 @@ import json
 import os
 import subprocess
 
-SIGNED = "SameRoomVoice-DEV-TEST-VM-only"
-DIAGNOSTICS = "SameRoomVoice-driverless-diagnostics"
-MANAGED = {
-    SIGNED,
-    DIAGNOSTICS,
-    "SameRoomVoice-windows-x64",
-    "native-dev-app-input",
-    "native-unsigned-driver-build-input-NOT-FOR-INSTALL",
-}
+WINDOWS = "SameRoomVoice-Windows-x64"
+LEGACY_DESKTOP = "SameRoomVoice-driverless-diagnostics"
+LEGACY_SIGNED = "SameRoomVoice-DEV-TEST-VM-only"
+MANAGED = {WINDOWS, LEGACY_DESKTOP, LEGACY_SIGNED, "SameRoomVoice-windows-x64"}
 
 
 def plan(artifacts, runs, workflow_id, current_id, after):
-    """Return (keep_id, deletable artifacts); ignore unknown/active runs."""
+    """Keep one public download, excluding active, unrelated and native lab runs."""
     eligible = []
     for artifact in artifacts:
         if artifact["name"] not in MANAGED or artifact.get("expired"):
@@ -31,36 +26,20 @@ def plan(artifacts, runs, workflow_id, current_id, after):
         elif run["status"] != "completed":
             continue
         eligible.append(artifact)
-
-    def signed_success(artifact):
-        run_id = artifact["workflow_run"]["id"]
-        run = runs[run_id]
-        return (
-            artifact["name"] == SIGNED
-            and run.get("head_branch") == "main"
-            and (run_id == current_id and after or run.get("conclusion") == "success")
-        )
-
-    candidates = [a for a in eligible if signed_success(a)]
+    candidates = [a for a in eligible
+                  if a["name"] in {WINDOWS, LEGACY_DESKTOP, "SameRoomVoice-windows-x64"}
+                  and runs[a["workflow_run"]["id"]].get("head_branch") == "main"
+                  and (a["workflow_run"]["id"] == current_id and after
+                       or runs[a["workflow_run"]["id"]].get("conclusion") == "success")]
     if after:
-        # Do not remove the fallback installer unless the replacement exists.
-        candidates = [a for a in candidates if a["workflow_run"]["id"] == current_id]
+        candidates = [a for a in candidates
+                      if a["workflow_run"]["id"] == current_id and a["name"] == WINDOWS]
         if not candidates:
-            raise RuntimeError("Successful packaging did not publish an installer")
+            raise RuntimeError("Successful build did not publish the replacement Windows download")
     keep = max(candidates, key=lambda a: (a["created_at"], a["id"]), default=None)
     keep_id = keep["id"] if keep else None
-    diagnostic_candidates = [
-        a for a in eligible if a["name"] == DIAGNOSTICS
-        and runs[a["workflow_run"]["id"]].get("head_branch") == "main"
-        and (a["workflow_run"]["id"] == current_id and after
-             or runs[a["workflow_run"]["id"]].get("conclusion") == "success")
-    ]
-    latest_diagnostic = max(diagnostic_candidates,
-        key=lambda a: (a["created_at"], a["id"]), default=None)
-    keep_ids = {keep_id}
-    if latest_diagnostic:
-        keep_ids.add(latest_diagnostic["id"])
-    return keep_id, [a for a in eligible if a["id"] not in keep_ids]
+    return keep_id, [a for a in eligible if a["id"] != keep_id
+                     and (after or a["name"] != LEGACY_SIGNED)]
 
 
 def api(endpoint, *args):
@@ -90,7 +69,7 @@ def main():
         runs[run_id] = json.loads(api(f"{prefix}/runs/{run_id}"))
 
     keep, remove = plan(artifacts, runs, workflow_id, current_id, args.phase == "after")
-    print(f"Retaining installer artifact: {keep}", flush=True)
+    print(f"Retaining Windows artifact: {keep}", flush=True)
     freed = 0
     for artifact in remove:
         artifact_id = artifact["id"]

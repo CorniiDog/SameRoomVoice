@@ -52,7 +52,8 @@ void Tray::restore() {
     settings_.remove("cable");
     settings_.remove("virtualMic");
     physical_ = findInput(settings_.value("physical").toByteArray());
-    vbCable_ = settings_.value("audioBackend", "internal").toString() == "vbcable";
+    vbCable_ = settings_.value("audioBackend", "vbcable").toString() != "internal" ||
+               !findNativeEndpoints().available();
     const auto native = endpointsFor(vbCable_);
     if (native.available()) {
         renderEndpoint_ = native.render;
@@ -177,9 +178,9 @@ void Tray::setupAudio(bool manual) {
     QFormLayout layout(&dialog);
     QComboBox backend;
     if (!diagnostics_) {
-        backend.addItem("Internal (SameRoomVoice virtual microphone)", false);
         backend.addItem("VB-CABLE", true);
-        backend.setCurrentIndex(vbCable_ ? 1 : 0);
+        if (findNativeEndpoints().available()) backend.addItem("Internal (experimental)", false);
+        backend.setCurrentIndex(!vbCable_ && backend.count() > 1 ? 1 : 0);
         layout.addRow("Output backend", &backend);
     }
     QComboBox microphones;
@@ -235,18 +236,20 @@ void Tray::setupAudio(bool manual) {
         prompt.setDefaultButton(QMessageBox::No);
         if (prompt.exec() != QMessageBox::Yes) {
             const QSignalBlocker blocker(&backend);
-            backend.setCurrentIndex(vbCable_ ? 1 : 0);
+            backend.setCurrentIndex(!vbCable_ && backend.count() > 1 ? 1 : 0);
             updateBackend();
             return;
         }
         QString detail;
-        const bool finished = launchVbCableInstaller(&dialog, detail);
+        // Ownership is recorded only when we observed absence before launching
+        // setup and a single identifiable device after it returns.
+        const bool finished = installVbCable(&dialog, detail);
         if (finished) {
             QMessageBox::information(&dialog, "VB-CABLE", detail);
         } else {
             QMessageBox::warning(&dialog, "VB-CABLE", detail);
             const QSignalBlocker blocker(&backend);
-            backend.setCurrentIndex(vbCable_ ? 1 : 0);
+            backend.setCurrentIndex(!vbCable_ && backend.count() > 1 ? 1 : 0);
         }
         // Do not persist or activate an unverified endpoint. After reboot,
         // the user can reopen this dialog to select it normally.

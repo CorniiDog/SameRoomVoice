@@ -18,7 +18,7 @@ class Tray final:public QObject {
  bool diagnostics_ = false, recording_ = false, comparisonPending_ = false;
  bool audioSetupOpen_ = false;
  quint64 pendingAudioRequest_=0;
- bool changeDefaults_=false, autoJoin_=false, previouslyReady_=false, vbCable_=false; QString notice_; QAudioDevice physical_,renderEndpoint_,virtualMic_;
+ bool changeDefaults_=false, autoJoin_=false, previouslyReady_=false, vbCable_=true; QString notice_; QAudioDevice physical_,renderEndpoint_,virtualMic_;
  void refresh(); void toggle(); void setupAudio(bool manual); void restore(); void applyAudio(const QAudioDevice& input, bool vbCable = false); void showPanel(); void persistRoom();
  void handleAudioConfigured(quint64 request, bool success);
  void checkAudioFailure();

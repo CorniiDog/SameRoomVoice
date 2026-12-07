@@ -1,13 +1,9 @@
 name: Disposable native audio VM
 on:
-  workflow_run:
-    workflows: ["Windows x64 build"]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       build_run_id:
-        description: Successful main Windows build run ID
+        description: Successful manual native lab build run ID
         required: true
         type: string
 permissions:
@@ -18,17 +14,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native-audio:
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.head_branch == 'main' &&
-        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      BUILD_RUN_ID: ${{ github.event.workflow_run.id || inputs.build_run_id }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
     steps:
       - name: Verify trusted successful main build
         id: verified
@@ -41,7 +31,7 @@ jobs:
           jq -e --arg repo "$GITHUB_REPOSITORY" '
             .head_repository.full_name == $repo and .head_branch == "main" and
             .path == ".github/workflows/windows.yml" and .conclusion == "success" and
-            (.event == "push" or .event == "workflow_dispatch")
+            .event == "workflow_dispatch"
           ' "$RUNNER_TEMP/srv-build.json"
           echo "sha=$(jq -r .head_sha "$RUNNER_TEMP/srv-build.json")" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v5
@@ -50,7 +40,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          name: SameRoomVoice-DEV-TEST-VM-only
+          name: SameRoomVoice-Native-Driver-Lab
           path: guest-package
           run-id: ${{ env.BUILD_RUN_ID }}
           github-token: ${{ github.token }}
