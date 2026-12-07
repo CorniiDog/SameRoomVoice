@@ -233,7 +233,11 @@ bool verifyPublisher(const std::wstring& path, QString& detail) {
                 0, nullptr, name.data(), static_cast<DWORD>(name.size()));
             if (count > 1 && count <= name.size()) {
                 publisherName = QString::fromWCharArray(name.data()).left(160);
-                for (const auto* publisher : {L"Vincent Burel", L"VB-Audio Software", L"VB-AUDIO"})
+                // Verified against the pinned official Pack46 archive by the
+                // Windows CI audit (run 47882738109). Keep exact-name matching
+                // and successful WinVerifyTrust mandatory.
+                for (const auto* publisher : {L"BUREL VINCENT Entrepreneur individuel",
+                                             L"Vincent Burel", L"VB-Audio Software", L"VB-AUDIO"})
                     if (_wcsicmp(name.data(), publisher) == 0) allowed = true;
             }
         }

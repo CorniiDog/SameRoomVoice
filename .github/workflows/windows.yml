@@ -117,6 +117,10 @@ jobs:
               Write-Host "Signer simple name: $($sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false))"
             }
             if ($sig.Status -ne 'Valid') { throw 'Vendor executable did not pass Windows signature verification.' }
+            $publisher = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+            if ($publisher -notin @('BUREL VINCENT Entrepreneur individuel', 'Vincent Burel', 'VB-Audio Software', 'VB-AUDIO')) {
+              throw "Verified vendor publisher not present in application allowlist: $publisher"
+            }
           } finally {
             Remove-Item -LiteralPath $dir -Recurse -Force
           }
