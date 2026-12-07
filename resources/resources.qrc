@@ -1,1 +1,1 @@
-<RCC><qresource prefix="/styles"><file>dark.qss</file></qresource></RCC>
+<RCC><qresource prefix="/styles"><file>dark.qss</file></qresource><qresource prefix="/install"><file>install-vbcable.ps1</file></qresource></RCC>
