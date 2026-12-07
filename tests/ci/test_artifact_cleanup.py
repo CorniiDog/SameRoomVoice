@@ -26,48 +26,42 @@ class CleanupTests(unittest.TestCase):
                      5: run("in_progress"), 6: run("completed", "failure"),
                      7: run("completed", "success", head_branch="feature/test")}
         self.artifacts = [
-            artifact(1, cleanup.SIGNED, 1),
-            artifact(2, cleanup.SIGNED, 2),
-            artifact(3, "native-dev-app-input", 2),
-            artifact(4, "SameRoomVoice-windows-x64", 3),
-            artifact(5, "native-dev-app-input", 4),
+            artifact(1, cleanup.LEGACY_DESKTOP, 1),
+            artifact(2, cleanup.LEGACY_DESKTOP, 2),
+            artifact(3, cleanup.LEGACY_SIGNED, 2),
+            artifact(4, cleanup.WINDOWS, 3),
+            artifact(5, cleanup.WINDOWS, 4),
             artifact(6, "unrelated-artifact", 2),
             artifact(7, "native-dev-app-input", 5),
-            artifact(8, cleanup.SIGNED, 6),
-            artifact(9, cleanup.SIGNED, 7),
+            artifact(8, cleanup.WINDOWS, 6),
+            artifact(9, cleanup.WINDOWS, 7),
+            artifact(10, "SameRoomVoice-Native-Driver-Lab", 2),
         ]
 
-    def test_before_preserves_latest_success_and_active_runs(self):
+    def test_before_keeps_previous_download(self):
         keep, remove = cleanup.plan(self.artifacts, self.runs, 7, 5, False)
         self.assertEqual(keep, 2)
-        self.assertEqual({a["id"] for a in remove}, {1, 3, 8, 9})
+        self.assertEqual({a["id"] for a in remove}, {1, 8, 9})
 
-    def test_after_keeps_replacement_and_removes_consumed_inputs(self):
-        self.artifacts.append(artifact(10, cleanup.SIGNED, 5))
+    def test_after_retires_legacy_downloads(self):
+        self.artifacts.append(artifact(11, cleanup.WINDOWS, 5))
         keep, remove = cleanup.plan(self.artifacts, self.runs, 7, 5, True)
-        self.assertEqual(keep, 10)
-        self.assertEqual({a["id"] for a in remove}, {1, 2, 3, 7, 8, 9})
-
-    def test_diagnostic_package_retention(self):
-        self.artifacts.extend([artifact(10, cleanup.DIAGNOSTICS, 1),
-                               artifact(11, cleanup.DIAGNOSTICS, 2),
-                               artifact(12, cleanup.DIAGNOSTICS, 5),
-                               artifact(13, cleanup.SIGNED, 5)])
-        _, before = cleanup.plan(self.artifacts, self.runs, 7, 5, False)
-        self.assertIn(10, {a["id"] for a in before})
-        self.assertNotIn(11, {a["id"] for a in before})
-        _, after = cleanup.plan(self.artifacts, self.runs, 7, 5, True)
-        self.assertIn(11, {a["id"] for a in after})
-        self.assertNotIn(12, {a["id"] for a in after})
+        self.assertEqual(keep, 11)
+        self.assertEqual({a["id"] for a in remove}, {1, 2, 3, 8, 9})
 
     def test_missing_replacement_fails_closed(self):
         with self.assertRaises(RuntimeError):
             cleanup.plan(self.artifacts, self.runs, 7, 5, True)
 
-    def test_expired_and_unknown_runs_untouched(self):
-        items = [artifact(1, cleanup.SIGNED, 1, True),
-                 artifact(2, cleanup.SIGNED, 99)]
+    def test_expired_and_unknown_untouched(self):
+        items = [artifact(1, cleanup.WINDOWS, 1, True), artifact(2, cleanup.WINDOWS, 99)]
         self.assertEqual(cleanup.plan(items, self.runs, 7, 5, False), (None, []))
+
+    def test_newest_successful_download_preserved(self):
+        self.artifacts.append(artifact(11, cleanup.WINDOWS, 2))
+        keep, remove = cleanup.plan(self.artifacts, self.runs, 7, 5, False)
+        self.assertEqual(keep, 11)
+        self.assertIn(2, {a["id"] for a in remove})
 
 
 if __name__ == "__main__":

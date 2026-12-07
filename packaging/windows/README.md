@@ -1,3 +1,9 @@
+# Windows installation
+
+The normal per-user installer is `Desktop.iss`. It installs the desktop app without a native driver, registers an uninstaller in Installed apps and offers optional sign-in startup. Uninstall requires the tray app to exit, restores any journaled native recording defaults, clears this account's SameRoomVoice settings, and removes the app and its startup entry. The optional VB-CABLE removal checkbox is checked only for a verified device identity recorded after guided installation; otherwise unchecked. Silent uninstall never removes VB-CABLE. The official vendor setup performs driver removal, with UAC and any reboot left to the user. Actual interactive driver removal is not yet verified. `test-desktop-installer.ps1` builds and tests the actual normal installer in Windows CI without touching VB-CABLE.
+
+## Deferred native driver packaging
+
 # Windows installer and uninstaller
 
 Installer/helper source compiled on Windows (run 47568394602). Real native lifecycle remains unverified. Experimental WDK overlay and native-only app routing source exist; signed driver package, release validation and final signing process are not available yet. Do not distribute this as a working installer.

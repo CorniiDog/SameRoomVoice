@@ -25,3 +25,9 @@ Manual Windows x64 checks (not yet run):
 - Repeat with the native backend active and in diagnostics; no prompt in diagnostics and no automatic speaker fallback.
 
 CI only parses the PowerShell helper and compiles the desktop; it never downloads or installs a driver on the runner.
+
+## Regular installer and uninstall ownership
+
+- Clean setup defaults to VB-CABLE; native mode appears only when verified native endpoints exist. Previous unavailable native preference falls back to VB-CABLE.
+- Check the single regular main artifact contains Setup-SameRoomVoice.exe, no custom driver payload. Verify install, repair, startup opt-out and silent uninstall (CI).
+- Interactive tests pending: pre-existing cable checkbox unchecked; known newly installed device checked; unknown or changed identity unchecked; decline leaves it installed; checked launches verified vendor setup with UAC; canceled/failed removal warns and allows app uninstall. Silent uninstall never invokes cable removal. Verify app and settings removal and absence of remaining microphone sharing.

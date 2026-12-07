@@ -1,6 +1,11 @@
 name: Windows x64 build
 on:
   workflow_dispatch:
+    inputs:
+      native_lab:
+        description: Build experimental native driver for isolated lab testing
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths:
@@ -33,7 +38,7 @@ permissions:
 jobs:
   artifact-cleanup:
     # Only trusted main runs may delete artifacts. PRs never receive write access.
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.native_lab
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -77,7 +82,8 @@ jobs:
           restore-keys: |
             srv-vcpkg-v1-x64-windows-msvc2022-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}-
             srv-vcpkg-v1-x64-windows-msvc2022-
-      - name: Compile installer script (non-installable fixture)
+      - name: Compile native installer fixture
+        if: inputs.native_lab
         shell: pwsh
         run: ./packaging/windows/test-installer-compile.ps1
       - uses: jurplel/install-qt-action@v4
@@ -104,23 +110,28 @@ jobs:
           New-Item -ItemType Directory -Force $cache | Out-Null
           $env:VCPKG_BINARY_SOURCES = "clear;files,$cache,readwrite"
           ./tools/build-windows.ps1 -QtDir $env:QT_ROOT_DIR -VcpkgRoot $vcpkg
-      - name: Test installer lifecycle with isolated user-mode fixture
+      - name: Test native installer lifecycle fixture
+        if: inputs.native_lab
         shell: pwsh
         run: ./packaging/windows/test-installer-lifecycle.ps1
-      - name: Prepare driverless diagnostic package
+      - name: Prepare Windows application
         shell: pwsh
         run: |
           Set-Content -Path dist/Start-Diagnostics.cmd -Encoding ascii -Value '@echo off','cd /d "%~dp0"','start "" "%~dp0SameRoomVoice.exe" --diagnostics'
           Copy-Item docs/DIAGNOSTICS.md dist/
+      - name: Build and test regular Windows installer
+        if: "!inputs.native_lab"
+        shell: pwsh
+        run: ./packaging/windows/test-desktop-installer.ps1
       - uses: actions/upload-artifact@v6
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.native_lab
         with:
-          name: SameRoomVoice-driverless-diagnostics
-          path: dist/
+          name: SameRoomVoice-Windows-x64
+          path: out/desktop/Setup-SameRoomVoice.exe
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v6
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.native_lab
         with:
           name: native-dev-app-input
           path: |
@@ -131,7 +142,7 @@ jobs:
 
   native-driver-compile:
     needs: artifact-cleanup
-    if: ${{ !cancelled() && (needs.artifact-cleanup.result == 'success' || needs.artifact-cleanup.result == 'skipped') }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.native_lab }}
     # A hosted runner can compile WDK code, but cannot establish real microphone quality.
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
@@ -167,7 +178,6 @@ jobs:
         run: ./drivers/windows/virtual_microphone/wavert/build-driver.ps1 -UpstreamRoot upstream-wdk
 
       - uses: actions/upload-artifact@v6
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: native-unsigned-driver-build-input-NOT-FOR-INSTALL
           path: |
@@ -177,9 +187,8 @@ jobs:
           if-no-files-found: error
 
   development-package:
-    # PRs still compile both targets and test the installer lifecycle.
-    # Sign/package on main pushes or an explicit manual dispatch.
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # Native driver development is manual-only.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.native_lab
     needs: [windows, native-driver-compile]
     runs-on: windows-2022
     timeout-minutes: 30
@@ -218,17 +227,15 @@ jobs:
           ./packaging/windows/build-dev-package.ps1 -AppDir $app.DirectoryName -DriverHelper $helper.FullName -UnsignedDriverDir $inf.DirectoryName -UpstreamLicense $license.FullName -WdkRoot upstream-wdk/packages/Microsoft.Windows.WDK.x64.10.0.28000.3231 -Version 0.1.0
       - uses: actions/upload-artifact@v6
         with:
-          name: SameRoomVoice-DEV-TEST-VM-only
+          name: SameRoomVoice-Native-Driver-Lab
           path: out/dev-vm-package/
           retention-days: 7
           if-no-files-found: error
 
   artifact-finalize:
-    # On successful packaging, delete consumed intermediates and the previous
-    # installer. On failure, retain the previous successful installer and allow
-    # this run's inputs to survive for retries (at most one day).
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: development-package
+    # Keep the previous public download until a replacement exists.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.native_lab
+    needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -238,7 +245,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Keep only the new successful installer
+      - name: Keep only the new Windows download
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/cleanup-action-artifacts.py after

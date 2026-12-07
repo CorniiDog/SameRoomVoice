@@ -5,6 +5,9 @@
 #include <QProcess>
 #include <QProgressDialog>
 #include <QString>
+#include <QSettings>
+#include <QMessageBox>
+#include <QCheckBox>
 #include <array>
 #include <algorithm>
 #ifdef _WIN32
@@ -13,7 +16,8 @@
 #endif
 
 namespace srv {
-CableInstallation vbCableInstallation() {
+CableInstallation vbCableInstallation(QString* deviceIdentity) {
+    if (deviceIdentity) deviceIdentity->clear();
 #ifdef _WIN32
     // GUID_DEVCLASS_MEDIA. Include non-present devices to avoid running the
     // vendor's setup in remove/repair mode on an existing installation.
@@ -26,6 +30,7 @@ CableInstallation vbCableInstallation() {
         ~DeviceList() { SetupDiDestroyDeviceInfoList(handle); }
     } cleanup{devices};
     bool uncertain = false;
+    QString foundIdentity;
     for (DWORD i = 0; ; ++i) {
         SP_DEVINFO_DATA data{};
         data.cbSize = sizeof(data);
@@ -50,18 +55,32 @@ CableInstallation vbCableInstallation() {
             auto end = std::find(ids.begin() + start, ids.begin() + length, L'\0');
             if (end == ids.begin() + length) { uncertain = true; break; }
             if (_wcsicmp(ids.data() + start, L"VBAudioVACWDM") == 0 ||
-                _wcsicmp(ids.data() + start, L"ROOT\\VBAudioVACWDM") == 0)
-                return CableInstallation::Present;
+                _wcsicmp(ids.data() + start, L"ROOT\\VBAudioVACWDM") == 0) {
+                std::array<wchar_t, 4096> instance{};
+                if (!SetupDiGetDeviceInstanceIdW(devices, &data, instance.data(),
+                        static_cast<DWORD>(instance.size()), nullptr)) return CableInstallation::Unknown;
+                const auto identity = QString::fromWCharArray(instance.data());
+                if (!foundIdentity.isEmpty() && foundIdentity != identity)
+                    return CableInstallation::Unknown;
+                foundIdentity = identity;
+            }
             start = static_cast<size_t>(end - ids.begin()) + 1;
         }
     }
-    return uncertain ? CableInstallation::Unknown : CableInstallation::Missing;
+    if (uncertain) return CableInstallation::Unknown;
+    if (!foundIdentity.isEmpty()) {
+        if (deviceIdentity) *deviceIdentity = foundIdentity;
+        return CableInstallation::Present;
+    }
+    return CableInstallation::Missing;
 #else
     return CableInstallation::Unknown;
 #endif
 }
 
-bool launchVbCableInstaller(QWidget* parent, QString& detail) {
+namespace {
+constexpr auto ownershipKey = "vbCableOwnedDevice";
+bool launchVbCableInstaller(QWidget* parent, QString& detail, bool removing) {
 #ifdef _WIN32
     // The desktop build is x64. Use Windows PowerShell from the system
     // directory rather than PATH. Only the vendor installer is elevated.
@@ -87,7 +106,7 @@ bool launchVbCableInstaller(QWidget* parent, QString& detail) {
     QProcess process;
     QProgressDialog progress("Downloading and checking VB-CABLE.\n"
                              "Follow the installer when it opens.", QString(), 0, 0, parent);
-    progress.setWindowTitle("Installing VB-CABLE");
+    progress.setWindowTitle(removing ? "Removing VB-CABLE" : "Installing VB-CABLE");
     progress.setCancelButton(nullptr);
     progress.setWindowModality(Qt::ApplicationModal);
     progress.setMinimumDuration(0);
@@ -113,12 +132,74 @@ bool launchVbCableInstaller(QWidget* parent, QString& detail) {
                  "or signature check failed. You can install it from vb-audio.com/Cable/.";
         return false;
     }
-    detail = "Setup finished. Restart Windows as recommended by VB-Audio, then select VB-CABLE.";
+    detail = removing ? "VB-CABLE setup closed. Restart Windows to complete removal if requested." :
+        "Setup finished. Restart Windows as recommended by VB-Audio, then select VB-CABLE.";
     return true;
 #else
     Q_UNUSED(parent);
+    Q_UNUSED(removing);
     detail = "Automatic installation is available on Windows only.";
     return false;
 #endif
+}
+} // namespace
+
+bool installVbCable(QWidget* parent, QString& detail) {
+    if (vbCableInstallation() != CableInstallation::Missing) {
+        detail = "VB-CABLE is already installed or could not be verified. Nothing changed.";
+        return false;
+    }
+    QSettings settings;
+    settings.setFallbacksEnabled(false);
+    // Never carry a stale ownership claim across a new install attempt.
+    settings.remove(ownershipKey);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        detail = "Could not save installation state. Install VB-CABLE manually.";
+        return false;
+    }
+    const bool finished = launchVbCableInstaller(parent, detail, false);
+    QString identity;
+    if (finished && vbCableInstallation(&identity) == CableInstallation::Present &&
+        !identity.isEmpty()) {
+        settings.setValue(ownershipKey, identity);
+        settings.sync();
+    }
+    return finished;
+}
+
+bool prepareDesktopUninstall(QWidget* parent) {
+    QString identity;
+    const auto presence = vbCableInstallation(&identity);
+    QSettings settings;
+    settings.setFallbacksEnabled(false);
+    const bool owned = presence == CableInstallation::Present && !identity.isEmpty() &&
+        settings.value(ownershipKey).toString() == identity;
+    QMessageBox prompt(QMessageBox::Question, "Uninstall SameRoomVoice",
+        "Remove SameRoomVoice from this computer?", QMessageBox::Ok | QMessageBox::Cancel, parent);
+    QCheckBox* removeCable = nullptr;
+    if (presence == CableInstallation::Present) {
+        prompt.setInformativeText("Other applications may use VB-CABLE.");
+        removeCable = new QCheckBox("Also remove VB-CABLE");
+        removeCable->setChecked(owned);
+        prompt.setCheckBox(removeCable);
+    }
+    prompt.setDefaultButton(QMessageBox::Cancel);
+    if (prompt.exec() != QMessageBox::Ok) return false;
+    if (removeCable && removeCable->isChecked()) {
+        QString current;
+        if (vbCableInstallation(&current) != CableInstallation::Present || current != identity) {
+            QMessageBox::warning(parent, "VB-CABLE", "The audio device changed. VB-CABLE was left installed.");
+        } else {
+            QMessageBox::information(parent, "VB-CABLE", "Choose Remove Driver in the VB-CABLE setup window.");
+            QString detail;
+            const bool finished = launchVbCableInstaller(parent, detail, true);
+            if (!finished || vbCableInstallation() != CableInstallation::Missing) {
+                QMessageBox::warning(parent, "VB-CABLE",
+                    "VB-CABLE removal could not be confirmed. Restart Windows if requested, or remove it using VB-Audio's official setup. SameRoomVoice will still be removed.");
+            }
+        }
+    }
+    return true;
 }
 }

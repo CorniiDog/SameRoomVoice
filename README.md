@@ -14,7 +14,7 @@ SameRoomVoice helps reduce that problem by allowing computers on the same local 
 - Works over your local network with encrypted microphone sharing.
 - No account, cloud server, or designated host required.
 - Join or leave a room using a shared room code.
-- Choose between VB-CABLE and the built-in virtual microphone.
+- Uses VB-CABLE as the default virtual microphone.
 - Runs in the Windows system tray.
 
 ## Getting started
@@ -23,20 +23,20 @@ Each person needs a Windows PC, a microphone, and a connection to the same local
 
 ### 1. Download
 
-Open [GitHub Actions](https://github.com/CorniiDog/SameRoomVoice/actions/workflows/windows.yml), select a successful build from the `main` branch that includes VB-CABLE support, and download the `SameRoomVoice-driverless-diagnostics` artifact from the Artifacts section. Despite its name, the archive also contains the normal desktop executable. Extract the ZIP before launching it.
+Open [GitHub Actions](https://github.com/CorniiDog/SameRoomVoice/actions/workflows/windows.yml), select the latest successful regular `main` build and download **SameRoomVoice-Windows-x64**. Extract the ZIP and run `Setup-SameRoomVoice.exe`. This is the only download needed for normal use. No VM or experimental kernel driver is required.
 
 ### 2. Set up your microphone
 
 For testing on a regular Windows PC, use **VB-CABLE**:
 
-1. Open `SameRoomVoice.exe`.
+1. Launch SameRoomVoice from the Start menu.
 2. Open **Audio configuration** and select your physical microphone.
-3. Under **Output backend**, choose **VB-CABLE**. If it isn't installed, choose **Yes** to download it and open the official installer.
+3. VB-CABLE is selected by default. If it isn't installed, choose **Yes** to download it and open the official installer.
 4. Complete the installation, restart Windows, then select VB-CABLE again.
 5. In Discord or your other voice application, set the microphone to **CABLE Output (VB-Audio Virtual Cable)**.
 6. Keep your normal speakers or headphones as your playback device. Do not route other applications' playback to CABLE Input.
 
-VB-CABLE is donationware from VB-Audio. [Support the developer](https://vb-audio.com/Cable/). You can also install it manually from that page. SameRoomVoice never installs it without your permission.
+[Support the developer](https://vb-audio.com/Cable/). You can also install it manually from that page. SameRoomVoice never installs it without your permission.
 
 SameRoomVoice remembers your selection after audio starts successfully. VB-CABLE does not require the experimental SameRoomVoice driver or changes to Windows recording defaults. Only the standard VB-CABLE device is supported; Cable A/B/C/D are not supported.
 
@@ -63,17 +63,15 @@ flowchart LR
 
 **Privacy:** room participants receive your raw microphone audio while connected, even if you mute yourself in Discord. Only share room codes with people you trust. Click **Disconnect** or exit SameRoomVoice to stop sharing.
 
-## Audio output options
+## Uninstall
 
-| Option | Purpose | Requirements |
-| --- | --- | --- |
-| VB-CABLE | Test with Discord or another voice application on a normal Windows PC | VB-CABLE (optional guided installation); runtime testing pending |
-| Internal | SameRoomVoice's own virtual microphone (default backend) | Experimental native driver; isolated test VM only |
-| Diagnostics | Compare original and filtered audio without a virtual microphone | No virtual driver or administrator access required |
+Exit SameRoomVoice from the system tray, then open Windows **Settings → Apps → Installed apps → SameRoomVoice → Uninstall**.
 
-To use diagnostics, launch `Start-Diagnostics.cmd` from the extracted desktop archive. You can connect computers and record a local WAV comparison, but diagnostics does not provide a microphone to Discord. See the [diagnostics guide](docs/DIAGNOSTICS.md).
+If VB-CABLE is present, the uninstaller asks whether to remove it too. The box is checked only when SameRoomVoice verified that it installed the device. Existing or uncertain installations are unchecked. You can change the selection. VB-Audio's official setup handles removal; choose Remove Driver and restart if requested. Silent uninstall always leaves VB-CABLE alone. Saved SameRoomVoice settings and its startup entry are removed.
 
-**Native driver developers:** use only an isolated snapshot-backed Windows 11 x64 VM. The native driver has compiled successfully, but installation, streaming, default-device handling and audio quality still need runtime validation. The `SameRoomVoice-DEV-TEST-VM-only` package is test-signed, not production-signed. Follow the [VM testing guide](packaging/windows/DEV-TESTING.md). Do not change security settings on your regular PC.
+## Diagnostics
+
+For a local raw/filtered recording comparison, run `Start-Diagnostics.cmd` in the installed application directory. See the [diagnostics guide](docs/DIAGNOSTICS.md).
 
 ## Current limitations
 
@@ -81,7 +79,7 @@ To use diagnostics, launch `Start-Diagnostics.cmd` from the extracted desktop ar
 - The current audio processing adds a 40 ms scheduling delay before other audio latency. The long-term goal is less than 30 ms total added latency.
 - The implementation currently supports up to eight simultaneous filter references and buffers up to 64 peer streams.
 - Experimental synchronization options are off by default. Physical microphone, LAN, and long-duration testing are still required.
-- The native driver is not production-signed, and normal installation and upgrade safety are not yet fully validated.
+- The experimental native driver is deferred and excluded from the normal installer.
 
 ## For developers
 
@@ -100,6 +98,10 @@ cmake -S . -B build -DSRV_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ctest --test-dir build --build-config Release --output-on-failure
 ```
+
+### Native driver development (deferred)
+
+The native driver source is retained. Developers can manually dispatch the Windows workflow with `native_lab` enabled to build the separate lab package. VM tests are also manual. Never install the experimental native driver on a daily-use PC. See [VM testing](packaging/windows/DEV-TESTING.md).
 
 ### Technical documentation
 
