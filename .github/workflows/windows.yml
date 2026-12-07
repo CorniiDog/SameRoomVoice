@@ -282,7 +282,7 @@ jobs:
 
   vbcable-vm:
     needs: windows
-    if: "!inputs.native_lab"
+    if: ${{ !cancelled() && needs.windows.result == 'success' && !inputs.native_lab }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -331,7 +331,7 @@ jobs:
 
   publish-windows:
     needs: [windows, vbcable-vm]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.native_lab
+    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.vbcable-vm.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.native_lab }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -347,6 +347,21 @@ jobs:
           path: validated/
           retention-days: 7
           if-no-files-found: error
+
+  integration-required:
+    # A skipped VM must never make a normal workflow appear validated.
+    needs: [windows, vbcable-vm]
+    if: ${{ always() && !inputs.native_lab }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require successful Windows build and rebooted audio integration
+        env:
+          BUILD_RESULT: ${{ needs.windows.result }}
+          VM_RESULT: ${{ needs.vbcable-vm.result }}
+        run: |
+          echo "Windows: $BUILD_RESULT; VB-CABLE VM: $VM_RESULT"
+          test "$BUILD_RESULT" = success && test "$VM_RESULT" = success
 
   artifact-finalize:
     # Keep the previous public download until a replacement exists.

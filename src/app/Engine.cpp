@@ -10,6 +10,7 @@
 #include <QAudioSource>
 #include <QAudioSink>
 #include <QAudioFormat>
+#include "platform/windows/AudioFormats.hpp"
 #include <QDateTime>
 #include <QIODevice>
 #include <QTimer>
@@ -31,37 +32,6 @@ namespace {using namespace std::chrono_literals;
 std::int64_t steadyUs() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-QAudioFormat inputFormatFor(const QAudioDevice& device) {
-    QAudioFormat format;
-    format.setSampleRate(sampleRate);
-    for (auto sampleFormat : {QAudioFormat::Float, QAudioFormat::Int32, QAudioFormat::Int16}) {
-        format.setSampleFormat(sampleFormat);
-        for (int channels : {1, 2}) {
-            format.setChannelCount(channels);
-            if (device.isFormatSupported(format)) return format;
-        }
-    }
-    return {};
-}
-QAudioFormat nativeOutputFormatFor(const QAudioDevice& device) {
-    QAudioFormat format;
-    format.setSampleRate(sampleRate);
-    format.setChannelCount(2);
-    format.setSampleFormat(QAudioFormat::Int32);
-    return device.isFormatSupported(format) ? format : QAudioFormat{};
-}
-QAudioFormat cableOutputFormatFor(const QAudioDevice& device) {
-    QAudioFormat format;
-    format.setSampleRate(sampleRate);
-    for (auto sampleFormat : {QAudioFormat::Int32, QAudioFormat::Float, QAudioFormat::Int16}) {
-        format.setSampleFormat(sampleFormat);
-        for (int channels : {2, 1}) {
-            format.setChannelCount(channels);
-            if (device.isFormatSupported(format)) return format;
-        }
-    }
-    return {};
 }
 std::int16_t pcm(float x){return static_cast<std::int16_t>(std::lrint(std::clamp(x,-1.f,.999969f)*32768.f));}
 }
@@ -155,9 +125,9 @@ public:
             emit owner->notice("Microphone or selected virtual render endpoint could not be verified.");
             return;
         }
-        inFmt = inputFormatFor(input);
+        inFmt = inputFormatFor(input, sampleRate);
         outFmt = diagnostics ? QAudioFormat{} :
-            (vbCable ? cableOutputFormatFor(output) : nativeOutputFormatFor(output));
+            (vbCable ? cableOutputFormatFor(output, sampleRate) : nativeOutputFormatFor(output, sampleRate));
         if (!inFmt.isValid() || (!diagnostics && !outFmt.isValid())) {
             emit owner->notice("48 kHz microphone input and a supported 48 kHz virtual output format are required.");
             return;

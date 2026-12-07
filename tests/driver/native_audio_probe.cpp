@@ -6,6 +6,8 @@
 #include <QAudioSource>
 #include <QAudioSink>
 #include <QAudioFormat>
+#include "platform/windows/AudioFormats.hpp"
+#include <bit>
 #include <QIODevice>
 #include <QElapsedTimer>
 #include <QThread>
@@ -18,7 +20,7 @@
 #include <vector>
 
 namespace {
-constexpr int rate=48000, channels=2, bytesPerFrame=8, frames=rate*5;
+constexpr int rate=48000, channels=2, frames=rate*5;
 void check(bool ok,const char* message) { if(!ok) throw std::runtime_error(message); }
 void pump() { QCoreApplication::processEvents(); QThread::msleep(2); }
 QAudioFormat format() {
@@ -26,10 +28,29 @@ QAudioFormat format() {
     f.setSampleRate(rate); f.setChannelCount(channels); f.setSampleFormat(QAudioFormat::Int32);
     return f;
 }
+void encode(uchar* p, QAudioFormat::SampleFormat format, double value) {
+    switch (format) {
+        case QAudioFormat::Int16:
+            qToLittleEndian<qint16>(static_cast<qint16>(std::lrint(value*32767.0)),p); break;
+        case QAudioFormat::Int32:
+            qToLittleEndian<qint32>(static_cast<qint32>(std::llround(value*2147483647.0)),p); break;
+        case QAudioFormat::Float:
+            qToLittleEndian<quint32>(std::bit_cast<quint32>(static_cast<float>(value)),p); break;
+        default: throw std::runtime_error("Unsupported encode format");
+    }
+}
+double decode(const uchar* p, QAudioFormat::SampleFormat format) {
+    switch (format) {
+        case QAudioFormat::Int16: return qFromLittleEndian<qint16>(p)/32768.0;
+        case QAudioFormat::Int32: return qFromLittleEndian<qint32>(p)/2147483648.0;
+        case QAudioFormat::Float: return std::bit_cast<float>(qFromLittleEndian<quint32>(p));
+        default: throw std::runtime_error("Unsupported decode format");
+    }
+}
 struct Signal {
     QByteArray bytes;
     std::vector<double> left,right;
-    Signal():bytes(frames*bytesPerFrame,0),left(frames),right(frames) {
+    Signal(const QAudioFormat& fmt,bool mono):bytes(frames*fmt.bytesPerFrame(),0),left(frames),right(frames) {
         std::uint32_t state=0x6ac21e53;
         double a=0,b=0;
         auto next=[&] {
@@ -37,13 +58,11 @@ struct Signal {
             return static_cast<double>(state)/2147483648.0-1.0;
         };
         for(int i=0;i<frames;++i) {
-            // Band-limited deterministic noise, distinct left/right sequences.
             a=.97*a+.03*next(); b=.97*b+.03*next();
-            left[i]=a*.8; right[i]=b*.8;
-            qToLittleEndian<qint32>(static_cast<qint32>(left[i]*2147483647.0),
-                reinterpret_cast<uchar*>(bytes.data())+i*8);
-            qToLittleEndian<qint32>(static_cast<qint32>(right[i]*2147483647.0),
-                reinterpret_cast<uchar*>(bytes.data())+i*8+4);
+            left[i]=a*.8; right[i]=mono?left[i]:b*.8;
+            auto* p=reinterpret_cast<uchar*>(bytes.data())+i*fmt.bytesPerFrame();
+            encode(p,fmt.sampleFormat(),left[i]);
+            if(fmt.channelCount()==2) encode(p+fmt.bytesPerSample(),fmt.sampleFormat(),right[i]);
         }
     }
 };
@@ -115,20 +134,27 @@ int main(int argc,char** argv) {
         check(endpoints.available(),"exactly one verified capture/render pair required");
         std::cout<<"Verified render: "<<endpoints.render.description().toStdString()
                  <<"\nVerified capture: "<<endpoints.capture.description().toStdString()<<std::endl;
-        auto fmt=format();
-        check(endpoints.render.isFormatSupported(fmt) && endpoints.capture.isFormatSupported(fmt),
-              "probe requires 48 kHz stereo PCM32 on both endpoints");
-        Signal signal;
-        QAudioSource source(endpoints.capture,fmt);
-        QAudioSink sink(endpoints.render,fmt);
-        source.setBufferSize(rate*bytesPerFrame/10);
-        sink.setBufferSize(rate*bytesPerFrame/25);
+        const auto renderFmt=vbCable ? srv::cableOutputFormatFor(endpoints.render,rate) : format();
+        const auto captureFmt=vbCable ? srv::inputFormatFor(endpoints.capture,rate) : format();
+        check(renderFmt.isValid() && captureFmt.isValid() &&
+              endpoints.render.isFormatSupported(renderFmt) && endpoints.capture.isFormatSupported(captureFmt),
+              "No supported application audio format on verified endpoint");
+        const int outBytes=renderFmt.bytesPerFrame(), inBytes=captureFmt.bytesPerFrame();
+        std::cout<<"Render format: "<<renderFmt.sampleRate()<<" Hz, "<<renderFmt.channelCount()
+                 <<" channels, sampleFormat="<<static_cast<int>(renderFmt.sampleFormat())
+                 <<"; capture format: "<<captureFmt.sampleRate()<<" Hz, "<<captureFmt.channelCount()
+                 <<" channels, sampleFormat="<<static_cast<int>(captureFmt.sampleFormat())<<std::endl;
+        Signal signal(renderFmt,renderFmt.channelCount()==1 || captureFmt.channelCount()==1);
+        QAudioSource source(endpoints.capture,captureFmt);
+        QAudioSink sink(endpoints.render,renderFmt);
+        source.setBufferSize(rate*inBytes/10);
+        sink.setBufferSize(rate*outBytes/25);
         auto* in=source.start();
         check(in && source.error()==QAudio::NoError,"capture start failed");
         QByteArray captured;
         auto read=[&] {
             captured+=in->readAll();
-            check(captured.size()<=rate*bytesPerFrame*12,"capture buffer exceeded test bound");
+            check(captured.size()<=rate*inBytes*12,"capture buffer exceeded test bound");
             check(source.error()==QAudio::NoError && source.state()!=QAudio::StoppedState,
                   "capture stopped");
         };
@@ -142,8 +168,9 @@ int main(int argc,char** argv) {
         while(wait.elapsed()<10000) {
             pump(); read();
             if(written<signal.bytes.size()) {
-                const qint64 n=std::min<qint64>({sink.bytesFree(),signal.bytes.size()-written,
-                                                rate*bytesPerFrame/100});
+                const qint64 available=std::min<qint64>({sink.bytesFree(),signal.bytes.size()-written,
+                                                rate*outBytes/100});
+                const qint64 n=available-available%outBytes;
                 if(n>0) {
                     const auto count=out->write(signal.bytes.constData()+written,n);
                     check(count>=0,"render write failed");
@@ -158,16 +185,18 @@ int main(int argc,char** argv) {
         }
         sink.stop(); source.stop();
         check(written==signal.bytes.size(),"timed out sending PCM");
-        check(captured.size()%bytesPerFrame==0 && captured.size()>=rate*bytesPerFrame*4,
+        check(captured.size()%inBytes==0 && captured.size()>=rate*inBytes*4,
               "insufficient or misaligned capture");
         std::vector<double> left,right;
-        for(qsizetype i=0;i<captured.size();i+=bytesPerFrame) {
+        for(qsizetype i=0;i<captured.size();i+=inBytes) {
             const auto* p=reinterpret_cast<const uchar*>(captured.constData()+i);
-            left.push_back(qFromLittleEndian<qint32>(p)/2147483648.0);
-            right.push_back(qFromLittleEndian<qint32>(p+4)/2147483648.0);
+            left.push_back(decode(p,captureFmt.sampleFormat()));
+            if(captureFmt.channelCount()==2)
+                right.push_back(decode(p+captureFmt.bytesPerSample(),captureFmt.sampleFormat()));
         }
-        verify(signal.left,left,"left"); verify(signal.right,right,"right");
-        std::cout << "PASS: installed " << (vbCable ? "VB-CABLE" : "SRV") << " render-to-capture stereo PCM32 round trip\n";
+        verify(signal.left,left,"left/mono");
+        if(captureFmt.channelCount()==2) verify(signal.right,right,"right");
+        std::cout << "PASS: installed " << (vbCable ? "VB-CABLE" : "SRV") << " negotiated-format PCM round trip\n";
         return 0;
     } catch(const std::exception& error) {
         std::cerr<<"FAIL: "<<error.what()<<std::endl; return 1;
