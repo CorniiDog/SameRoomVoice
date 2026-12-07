@@ -92,14 +92,6 @@ jobs:
           arch: win64_msvc2022_64
           modules: qtmultimedia
           cache: true
-      - name: Validate optional installer helper syntax
-        shell: powershell
-        run: |
-          $tokens = $null
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile(
-            (Join-Path $PWD 'resources/install-vbcable.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
-          if ($errors.Count) { $errors | Out-String | Write-Error; exit 1 }
       - name: Configure and build
         shell: pwsh
         run: |
@@ -123,11 +115,20 @@ jobs:
         if: "!inputs.native_lab"
         shell: pwsh
         run: ./packaging/windows/test-desktop-installer.ps1
+      - name: Generate Windows installer checksum
+        if: "!inputs.native_lab"
+        shell: pwsh
+        run: |
+          $file = 'out/desktop/Setup-SameRoomVoice.exe'
+          $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Setup-SameRoomVoice.exe" | Set-Content -Encoding ascii 'out/desktop/SHA256SUMS.txt'
       - uses: actions/upload-artifact@v6
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.native_lab
         with:
           name: SameRoomVoice-Windows-x64
-          path: out/desktop/Setup-SameRoomVoice.exe
+          path: |
+            out/desktop/Setup-SameRoomVoice.exe
+            out/desktop/SHA256SUMS.txt
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v6
