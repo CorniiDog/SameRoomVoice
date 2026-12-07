@@ -99,7 +99,7 @@ function Assert-DisposableGuest([string]$marker,[bool]$requireMedia) {
     # The per-run SMBIOS UUID and corresponding marker on read-only host-built
     # media identify this exact disposable VM, independent of OEM model strings.
     # On resume the marker copied to the guest disk must still match its UUID.
-    Require ($nameOk -and $matchesUuid -and $mediaOk) 'Dedicated disposable guest identity did not match; see SRV_IDENTITY'
+    Require ($matchesUuid -and $mediaOk) 'Dedicated disposable guest identity did not match; see SRV_IDENTITY'
 }
 try {
     Assert-DisposableGuest "$PSScriptRoot\SRV-DISPOSABLE-GUEST.txt" $true

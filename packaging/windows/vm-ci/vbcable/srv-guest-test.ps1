@@ -74,14 +74,14 @@ function Assert-DisposableGuest([string]$marker,[bool]$requireMedia) {
     Report 'SRV_RESULT: PASS vbcable reboot, installed PCM round trip, repair and uninstall'
 } catch {
     $message = $_.Exception.Message
-    try { DeviceReport } catch {}
+    if ($verifiedGuest) { try { DeviceReport } catch {} }
     try {
         foreach ($line in (Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 80 -ErrorAction SilentlyContinue)) { Report ([string]$line) }
         Report ("SRV_RESULT: FAIL " + $message)
     } catch {}
     throw
 } finally {
-    & shutdown.exe /s /t 0
+    if ($verifiedGuest) { & shutdown.exe /s /t 0 }
 }
 
     $matchesUuid = $isUuid -and $actual -eq $expected
@@ -96,10 +96,12 @@ function Assert-DisposableGuest([string]$marker,[bool]$requireMedia) {
     # The per-run SMBIOS UUID and corresponding marker on read-only host-built
     # media identify this exact disposable VM, independent of OEM model strings.
     # On resume the marker copied to the guest disk must still match its UUID.
-    Require ($nameOk -and $matchesUuid -and $mediaOk) 'Dedicated disposable guest identity did not match; see SRV_IDENTITY'
+    Require ($matchesUuid -and $mediaOk) 'Dedicated disposable guest identity did not match; see SRV_IDENTITY'
 }
+$verifiedGuest = $false
 try {
     Assert-DisposableGuest "$work\SRV-DISPOSABLE-GUEST.txt" $false
+    $verifiedGuest = $true
     Unregister-ScheduledTask -TaskName 'SRV-DisposableAudioTest' -Confirm:$false
     $before = [long](Get-Content -LiteralPath "$work\before-boot.txt")
     $after = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks
