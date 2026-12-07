@@ -47,6 +47,8 @@ def main():
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=90*60)
+    parser.add_argument("--mode", choices=("native", "vbcable"), default="native")
+    parser.add_argument("--vendor-archive", type=Path)
     args = parser.parse_args()
     iso, package, work = (p.resolve() for p in (args.iso,args.package,args.work))
     if not iso.is_file() or not (package/"SHA256SUMS.txt").is_file():
@@ -59,8 +61,18 @@ def main():
     payload = work/"payload"
     payload.mkdir()
     shutil.copytree(package,payload/"package")
+    templates = TEMPLATES
+    if args.mode == "vbcable":
+        import hashlib
+        archive = args.vendor_archive.resolve() if args.vendor_archive else None
+        if not archive or not archive.is_file() or archive.stat().st_size > 8*1024*1024:
+            raise RuntimeError("Missing bounded official VB-CABLE archive")
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90":
+            raise RuntimeError("Vendor archive hash mismatch")
+        shutil.copyfile(archive, payload/"vendor.zip")
+        templates = TEMPLATES/"vbcable"
     for name in ("srv-guest-bootstrap.ps1","srv-guest-test.ps1"):
-        shutil.copyfile(TEMPLATES/name,payload/name)
+        shutil.copyfile(templates/name,payload/name)
     (payload/"SRV-DISPOSABLE-GUEST.txt").write_text("Disposable SameRoomVoice CI guest only\n")
     password = "Srv!" + secrets.token_hex(16) + "aA9"
     answer = (TEMPLATES/"Autounattend.xml.in").read_text().replace("@@PASSWORD@@",password)
@@ -88,6 +100,8 @@ def main():
         "-serial",f"file:{serial}","-monitor","none","-qmp",f"unix:{qmp},server=on,wait=off",
         "-no-user-config",
     ]
+    if args.mode == "vbcable":
+        cmd.extend(["-smbios", "type=1,manufacturer=QEMU,product=SRV-VBCABLE-CI"])
     deadline=time.monotonic()+args.timeout
     with hostlog.open("wb") as log:
         vm=subprocess.Popen(cmd,stdout=log,stderr=subprocess.STDOUT)
@@ -122,6 +136,8 @@ def main():
                 raise RuntimeError("Guest boot/setup/test timed out; inspect screenshot and serial log")
             if not result.startswith("SRV_RESULT: PASS "):
                 raise RuntimeError(result)
+            if args.mode == "vbcable" and result != "SRV_RESULT: PASS vbcable reboot, installed PCM round trip, repair and uninstall":
+                raise RuntimeError("Missing explicit rebooted VB-CABLE integration result")
             print(result,flush=True)
         finally:
             if vm.poll() is None:

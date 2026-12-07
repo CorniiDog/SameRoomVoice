@@ -55,3 +55,7 @@ The packaged `srv_native_audio_probe.exe --list` prints a read-only endpoint rep
 ### Mandatory installed-driver CI
 
 Normal Windows jobs install the pinned official package with verified signature on a disposable hosted runner, start Windows audio services, require application installation-state detection and real PCM transport to pass, and print PnP/audio reports on failure. The actual desktop lifecycle repeats the round trip using installed files and verifies silent app uninstall preserves the cable. No reboot or trust/security changes. Successful integration is required before publication. The first run has not established whether hosted Windows Server audio works; a disposable reboot-capable Windows client VM may be needed. No physical microphone or GUI claim is implied.
+
+### Real failure and rebooting VM gate
+
+Hosted run 47892478086 successfully installed Pack46 but discovered two verified playback endpoints (CABLE Input and CABLE In 16ch) and one capture endpoint (CABLE Output). The old uniqueness rule rejected them. Standard playback is now preferred only among verified base-cable endpoints. A separate mandatory QEMU guest test installs the actual candidate application and verified vendor package, reboots only the guest, checks changed boot time, runs installed PCM transport, repair and uninstall. Guest runtime is not yet proven; Windows Server Desktop Experience is not physical Windows 11. Hosted no-reboot installation remains diagnostic; a guest failure blocks normal publication.

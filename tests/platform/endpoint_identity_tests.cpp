@@ -18,5 +18,8 @@ int main() {
     check(classifyCableLabels("Realtek Audio", "CABLE Input", true) != CableKind::Base, "renamed speaker");
     check(classifyCableLabels("VB-Audio Cable A", "CABLE-A Input", true) != CableKind::Base, "variant");
     check(classifyCableLabels("USB Audio", "Microphone", false) == CableKind::None, "normal microphone");
+    check(srv::standardCableEndpoint("CABLE Input (VB-Audio Virtual Cable)", true), "observed standard playback");
+    check(!srv::standardCableEndpoint("CABLE In 16ch (VB-Audio Virtual Cable)", true), "observed auxiliary playback must not be selected");
+    check(!srv::standardCableEndpoint("CABLE Output (VB-Audio Virtual Cable)", true), "capture is not render");
     return failures ? 1 : 0;
 }
