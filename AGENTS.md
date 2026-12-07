@@ -375,3 +375,7 @@ Actual hosted CI run 47892478086 reproduced the user's failure: Windows exposed 
 ### Integration check must fail on skipped VM
 
 Run 47893866681 confirmed the endpoint-selection fix but the hosted probe failed on a PCM32-only assumption and the required VM job was skipped, despite overall success. Share application audio-format negotiation with the VB-CABLE probe (48 kHz, supported Int16/Int32/Float, mono/stereo); keep native PCM32 strict and the existing sample correlation, gain and continuity requirements. Explicitly evaluate the Windows dependency result for the VM job, and use an always-evaluated `integration-required` check for normal runs that fails unless both Windows and VM jobs succeed. Configure this check as required for merging. Hosted no-reboot failure is diagnostic only, never proof of runtime success.
+
+### Audio-open diagnostics follow-up
+
+Run 47894971076 found the correct cable pair and negotiated Float32 but failed at capture start before reboot. Preserve the Engine's device-specific Qt error/state in the tray on configuration failure. The integration probe should log Qt multimedia warnings and, on a cable stream open failure, use a bounded shared-mode WASAPI diagnostic on that verified cable endpoint only: activation, mix format, initialize, buffer, service, start and Media Foundation resampler HRESULT. No arbitrary mic/speaker access or optional feature installation. Do not infer that a reboot or Media Foundation absence caused a failure without actual evidence.

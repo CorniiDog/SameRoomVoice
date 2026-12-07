@@ -155,14 +155,19 @@ void Tray::handleAudioConfigured(quint64 request, bool success) {
     changeDefaults_ = autoJoin_ = false;
     previouslyReady_ = success && engine_.audioReady();
     if (diagnostics_) {
-        notice_ = previouslyReady_ ? "Diagnostic audio ready. Connect to a room or record a local comparison." : "Diagnostic microphone could not be opened.";
+        if (previouslyReady_) notice_ = "Diagnostic audio ready. Connect to a room or record a local comparison.";
+        else if (notice_.isEmpty()) notice_ = "Diagnostic microphone could not be opened.";
         refresh();
         return;
     }
     if (!previouslyReady_) {
         QString recovery;
         restoreDefaultCapture(recovery);
-        notice_ = "Virtual audio failed. " + recovery;
+        // Engine emits its detailed failure before audioConfigured on the
+        // same worker thread. Do not replace the diagnostic with a generic one.
+        if (notice_.isEmpty() || notice_.startsWith("Opening "))
+            notice_ = "Virtual audio failed.";
+        if (!recovery.isEmpty()) notice_ += "\n" + recovery;
         refresh();
         return;
     }

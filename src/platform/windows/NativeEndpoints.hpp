@@ -22,5 +22,7 @@ bool isOwnedEndpoint(const QByteArray& endpointId);
 bool isExternalCaptureEndpoint(const QByteArray& endpointId);
 bool isNativeRenderEndpoint(const QByteArray& endpointId);
 QString audioEndpointReport();
+// Explicit diagnostic of a verified cable endpoint; no arbitrary speaker/mic opens.
+QString vbCableStreamDiagnostic(const QByteArray& endpointId, bool render);
 
 } // namespace srv

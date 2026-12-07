@@ -8,6 +8,7 @@
 #include <QAudioFormat>
 #include "platform/windows/AudioFormats.hpp"
 #include <bit>
+#include <QLoggingCategory>
 #include <QIODevice>
 #include <QElapsedTimer>
 #include <QThread>
@@ -108,6 +109,13 @@ void verify(const std::vector<double>& expected,const std::vector<double>& got,c
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
+    // Always capture Qt audio warnings in CI/serial logs, even if the runner's
+    // normal debug-output handler is not visible in the process transcript.
+    qInstallMessageHandler([](QtMsgType type,const QMessageLogContext& ctx,const QString& msg) {
+        if (type == QtDebugMsg && (!ctx.category || !QByteArray(ctx.category).startsWith("qt.multimedia"))) return;
+        std::cerr << (ctx.category ? ctx.category : "Qt") << ": " << msg.toStdString() << std::endl;
+    });
+    QLoggingCategory::setFilterRules("qt.multimedia.*.debug=true\nqt.multimedia.*.warning=true");
     if (app.arguments().contains("--list")) {
         std::cout << srv::audioEndpointReport().toStdString() << std::endl;
         return 0;
@@ -150,7 +158,13 @@ int main(int argc,char** argv) {
         source.setBufferSize(rate*inBytes/10);
         sink.setBufferSize(rate*outBytes/25);
         auto* in=source.start();
-        check(in && source.error()==QAudio::NoError,"capture start failed");
+        if (!in || source.error()!=QAudio::NoError || source.state()==QAudio::StoppedState) {
+            std::cerr << "Qt capture open: error=" << static_cast<int>(source.error())
+                      << ", state=" << static_cast<int>(source.state()) << std::endl;
+            source.stop();
+            if (vbCable) std::cerr << srv::vbCableStreamDiagnostic(endpoints.capture.id(),false).toStdString() << std::endl;
+            throw std::runtime_error("capture start failed");
+        }
         QByteArray captured;
         auto read=[&] {
             captured+=in->readAll();
@@ -161,7 +175,13 @@ int main(int argc,char** argv) {
         wait.restart();
         while(wait.elapsed()<150){pump();read();}
         auto* out=sink.start();
-        check(out && sink.error()==QAudio::NoError,"render start failed");
+        if (!out || sink.error()!=QAudio::NoError || sink.state()==QAudio::StoppedState) {
+            std::cerr << "Qt render open: error=" << static_cast<int>(sink.error())
+                      << ", state=" << static_cast<int>(sink.state()) << std::endl;
+            sink.stop(); source.stop();
+            if (vbCable) std::cerr << srv::vbCableStreamDiagnostic(endpoints.render.id(),true).toStdString() << std::endl;
+            throw std::runtime_error("render start failed");
+        }
         qint64 written=0;
         qint64 finishedAt=-1;
         wait.restart();

@@ -10,6 +10,8 @@
 #include <windows.h>
 #include <cfgmgr32.h>
 #include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <mftransform.h>
 #include <devicetopology.h>
 #include <setupapi.h>
 #include <vector>
@@ -284,6 +286,75 @@ NativeEndpoints findVbCableEndpoints() {
         result.render = renderCandidates.first();
 #endif
     return result.available() ? result : NativeEndpoints{};
+}
+QString vbCableStreamDiagnostic(const QByteArray& endpointId, bool render) {
+#ifdef _WIN32
+    const auto flow = render ? eRender : eCapture;
+    if (classify(endpointId, flow) != Ownership::VbCable)
+        return "Refused WASAPI diagnostic: not a verified base cable endpoint.";
+    ComScope com;
+    const auto hrText = [](const char* stage, HRESULT hr) {
+        return QString("%1: 0x%2").arg(QString::fromLatin1(stage),
+            QString::number(static_cast<quint32>(hr),16).rightJustified(8,'0'));
+    };
+    QStringList lines;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<IMMDevice> device;
+    ComPtr<IAudioClient> client;
+    const auto id = QString::fromUtf8(endpointId).toStdWString();
+    auto hr = CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,
+        CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&enumerator));
+    if (FAILED(hr)) return hrText("MMDeviceEnumerator",hr);
+    hr = enumerator->GetDevice(id.c_str(),&device);
+    if (FAILED(hr)) return hrText("GetDevice",hr);
+    hr = device->Activate(__uuidof(IAudioClient),CLSCTX_INPROC_SERVER,nullptr,
+        reinterpret_cast<void**>(client.GetAddressOf()));
+    lines << hrText("IAudioClient Activate",hr);
+    if (FAILED(hr)) return lines.join('\n');
+    WAVEFORMATEX* mix = nullptr;
+    hr = client->GetMixFormat(&mix);
+    lines << hrText("GetMixFormat",hr);
+    struct MixCleanup { WAVEFORMATEX* ptr; ~MixCleanup(){CoTaskMemFree(ptr);} } cleanup{mix};
+    if (FAILED(hr) || !mix) return lines.join('\n');
+    lines << QString("Windows mix: %1 Hz, %2 channels, %3 bits, tag 0x%4")
+        .arg(mix->nSamplesPerSec).arg(mix->nChannels).arg(mix->wBitsPerSample).arg(mix->wFormatTag,0,16);
+    REFERENCE_TIME def=0, minimum=0;
+    hr = client->GetDevicePeriod(&def,&minimum);
+    lines << hrText("GetDevicePeriod",hr);
+    // Match Qt's shared-mode use of the Windows mix format. No render
+    // samples are written, and only this verified virtual device is opened.
+    hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,0,1000000,0,mix,nullptr);
+    lines << hrText("Initialize(shared, 100ms)",hr);
+    if (FAILED(hr)) return lines.join('\n');
+    UINT32 frames=0;
+    hr = client->GetBufferSize(&frames);
+    lines << hrText("GetBufferSize",hr);
+    if (SUCCEEDED(hr)) lines << QString("Buffer frames: %1").arg(frames);
+    if (render) {
+        ComPtr<IAudioRenderClient> stream;
+        hr = client->GetService(IID_PPV_ARGS(&stream));
+    } else {
+        ComPtr<IAudioCaptureClient> stream;
+        hr = client->GetService(IID_PPV_ARGS(&stream));
+    }
+    lines << hrText("GetService",hr);
+    if (SUCCEEDED(hr)) {
+        hr = client->Start();
+        lines << hrText("Start",hr);
+        if (SUCCEEDED(hr)) client->Stop();
+    }
+    // Qt's Windows audio source uses Media Foundation for format conversion.
+    // Check component availability without changing optional Windows features.
+    const CLSID resampler = {0xf447b69e,0x1884,0x4a7e,{0x80,0x55,0x34,0x6f,0x74,0xd6,0xed,0xb3}};
+    ComPtr<IMFTransform> transform;
+    hr = CoCreateInstance(resampler,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform));
+    lines << hrText("Media Foundation audio resampler",hr);
+    return lines.join('\n');
+#else
+    Q_UNUSED(endpointId);
+    Q_UNUSED(render);
+    return "WASAPI diagnostics are Windows-only.";
+#endif
 }
 QString audioEndpointReport() {
     QStringList lines;

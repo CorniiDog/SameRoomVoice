@@ -10,6 +10,7 @@
 #include <QAudioSource>
 #include <QAudioSink>
 #include <QAudioFormat>
+#include <QStringList>
 #include "platform/windows/AudioFormats.hpp"
 #include <QDateTime>
 #include <QIODevice>
@@ -143,8 +144,16 @@ public:
         if (!in || source->error() != QAudio::NoError || source->state() == QAudio::StoppedState ||
             (!diagnostics && (!out || sink->error() != QAudio::NoError ||
                               sink->state() == QAudio::StoppedState))) {
+            QStringList failures;
+            if (!in || source->error() != QAudio::NoError || source->state() == QAudio::StoppedState)
+                failures << QString("Microphone %1 (Qt audio error %2, state %3)")
+                    .arg(input.description()).arg(static_cast<int>(source->error())).arg(static_cast<int>(source->state()));
+            if (!diagnostics && (!out || sink->error() != QAudio::NoError || sink->state() == QAudio::StoppedState))
+                failures << QString("Playback %1 (Qt audio error %2, state %3)")
+                    .arg(output.description()).arg(static_cast<int>(sink->error())).arg(static_cast<int>(sink->state()));
             stop();
-            emit owner->notice("Could not open selected audio devices.");
+            emit owner->notice("Could not open: " + failures.join("; ") +
+                ". Verify the selected device is active and microphone access is allowed in Windows.");
             return;
         }
         s.audioReady = true;
