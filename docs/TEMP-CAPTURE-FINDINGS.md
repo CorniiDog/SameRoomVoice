@@ -8,3 +8,7 @@ Evidence from run 47906069849, preflight job 146930823901 and Windows job 146931
 - MFStartup and the Media Foundation resampler COM activation return S_OK. Console, explicit COM MTA and GUI contexts reproduce the capture denial.
 - Microphone privacy settings or policy are the leading hypothesis, not yet proven. The new lightweight audit queries specific consent and policy values and reproduces the same test with the exact existing diagnostic installer. It does not change privacy settings, GPO, driver trust or boot policy.
 - Existing rebooted guest test remains independent. No release or merge authorized by this evidence.
+
+## Permission audit run 47909046898
+
+The HKLM microphone ConsentStore Value was Allow. The queried HKLM desktop consent and AppPrivacy values were absent. Windows PowerShell 5.1 threw a terminating PSArgumentException when reading the existing HKCU microphone key's missing Value property, despite -ErrorAction SilentlyContinue. Thus no HKCU desktop permission, service state, or WinRT access status was obtained. Replace that lookup with read-only Microsoft.Win32.Registry.GetValue and distinguish missing from unreadable; validate the script with the actual parser before running it. No privacy-policy changes are made.
