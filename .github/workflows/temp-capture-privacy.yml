@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/temp-capture-privacy.yml'
       - 'packaging/windows/report-capture-privacy.ps1'
+      - 'packaging/windows/test-capture-consent-ab.ps1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -54,10 +55,22 @@ jobs:
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item -Path "$app/*" -Destination dist -Recurse -Force
           "QT_ROOT_DIR=$app" >> $env:GITHUB_ENV
-      - name: Reproduce native capture access denial with signed vendor installation
+      - name: Install signed vendor cable and reproduce baseline denial
+        id: baseline
+        continue-on-error: true
         shell: pwsh
         run: ./packaging/windows/test-vbcable-integration.ps1
-      - name: Read microphone consent after diagnostic (no changes)
+      - name: Parse consent experiment script
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path ./packaging/windows/test-capture-consent-ab.ps1).Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { $errors | Format-List; throw 'Consent experiment parser errors' }
+      - name: Controlled deny-allow-deny capture experiment (isolated CI account)
+        shell: pwsh
+        run: ./packaging/windows/test-capture-consent-ab.ps1
+      - name: Read microphone consent after diagnostic (restored baseline)
         if: always()
         shell: powershell
         run: ./packaging/windows/report-capture-privacy.ps1
