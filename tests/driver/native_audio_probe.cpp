@@ -88,20 +88,25 @@ void verify(const std::vector<double>& expected,const std::vector<double>& got,c
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
+    if (app.arguments().contains("--list")) {
+        std::cout << srv::audioEndpointReport().toStdString() << std::endl;
+        return 0;
+    }
+    const bool vbCable = app.arguments().contains("--vbcable");
     try {
         srv::NativeEndpoints endpoints;
         QElapsedTimer wait; wait.start();
         do {
-            endpoints=srv::findNativeEndpoints();
+            endpoints=vbCable ? srv::findVbCableEndpoints() : srv::findNativeEndpoints();
             if(endpoints.available()) break;
             pump();
         } while(wait.elapsed()<30000);
-        check(endpoints.available(),"exactly one verified SRV capture/render pair required");
+        check(endpoints.available(),"exactly one verified capture/render pair required");
         std::cout<<"Verified render: "<<endpoints.render.description().toStdString()
                  <<"\nVerified capture: "<<endpoints.capture.description().toStdString()<<std::endl;
         auto fmt=format();
         check(endpoints.render.isFormatSupported(fmt) && endpoints.capture.isFormatSupported(fmt),
-              "native endpoints must support 48 kHz stereo PCM32");
+              "probe requires 48 kHz stereo PCM32 on both endpoints");
         Signal signal;
         QAudioSource source(endpoints.capture,fmt);
         QAudioSink sink(endpoints.render,fmt);

@@ -107,6 +107,10 @@ jobs:
               throw 'Vendor archive does not match pin; no extraction.'
             }
             Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $dir 'payload')
+            Get-ChildItem (Join-Path $dir 'payload') -Recurse -Filter '*.inf' | ForEach-Object {
+              Write-Host "Vendor INF: $($_.Name)"
+              Select-String -LiteralPath $_.FullName -Pattern 'VBAudioVACWDM' | ForEach-Object { Write-Host $_.Line }
+            }
             $setup = Join-Path $dir 'payload/VBCABLE_Setup_x64.exe'
             $sig = Get-AuthenticodeSignature -LiteralPath $setup
             Write-Host "Setup SHA256: $((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash)"
@@ -134,6 +138,12 @@ jobs:
           New-Item -ItemType Directory -Force $cache | Out-Null
           $env:VCPKG_BINARY_SOURCES = "clear;files,$cache,readwrite"
           ./tools/build-windows.ps1 -QtDir $env:QT_ROOT_DIR -VcpkgRoot $vcpkg
+      - name: Inspect Windows audio endpoint enumeration (read-only)
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:QT_ROOT_DIR/bin;$env:PATH"
+          & ./build/Release/srv_native_audio_probe.exe --list
+          if ($LASTEXITCODE -ne 0) { throw 'Endpoint enumeration failed' }
       - name: Test native installer lifecycle fixture
         if: inputs.native_lab
         shell: pwsh

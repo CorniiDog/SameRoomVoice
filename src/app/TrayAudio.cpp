@@ -15,6 +15,9 @@
 #include <QTimer>
 #include <QDesktopServices>
 #include <QUrl>
+#include <QTextEdit>
+#include <QClipboard>
+#include <QApplication>
 
 namespace srv {
 namespace {
@@ -33,7 +36,7 @@ constexpr auto missingDriverMessage =
 constexpr auto missingCableMessage =
     "VB-CABLE is not installed. Click Audio configuration to set up.";
 constexpr auto unavailableCableMessage =
-    "VB-CABLE audio devices are unavailable. Enable them in Windows or restart after installation.";
+    "VB-CABLE is installed or its installation state is uncertain, but a usable recording/playback pair was not found. Open Audio configuration for details.";
 QString cableStatusMessage() {
     return vbCableInstallation() == CableInstallation::Missing ? missingCableMessage : unavailableCableMessage;
 }
@@ -68,6 +71,16 @@ void Tray::restore() {
     } else {
         // The missing-cable instruction is displayed in audioStatus_, not twice.
         notice_ = vbCable_ ? (missingCable_ ? QString{} : cableStatusMessage()) : QString::fromLatin1(missingDriverMessage);
+    }
+    if (physical_.isNull() && native.available() && !settings_.contains("physical")) {
+        const auto preferred = QMediaDevices::defaultAudioInput();
+        if (isExternalCaptureEndpoint(preferred.id())) physical_ = preferred;
+        else {
+            QList<QAudioDevice> eligible;
+            for (const auto& device : QMediaDevices::audioInputs())
+                if (isExternalCaptureEndpoint(device.id())) eligible.append(device);
+            if (eligible.size() == 1) physical_ = eligible.first();
+        }
     }
     if (!physical_.isNull() && native.available()) {
         if (vbCable_) {
@@ -118,7 +131,7 @@ void Tray::applyAudio(const QAudioDevice& input, bool vbCable) {
     renderEndpoint_ = native.render;
     virtualMic_ = native.capture;
     changeDefaults_ = !vbCable_;
-    autoJoin_ = false;
+    autoJoin_ = startup_->isChecked() && !room_->text().isEmpty();
     pendingAudioRequest_ = engine_.configureAudio(physical_, renderEndpoint_, false, vbCable_);
     notice_ = vbCable_ ? "Opening VB-CABLE transport..." : "Opening native microphone transport...";
     refresh();
@@ -194,17 +207,25 @@ void Tray::setupAudio(bool manual) {
     }
     QComboBox microphones;
     QList<QAudioDevice> inputs;
-    const auto preferred = physical_.isNull() ? QMediaDevices::defaultAudioInput() : physical_;
-    for (const auto& device : QMediaDevices::audioInputs()) {
-        if (!isExternalCaptureEndpoint(device.id())) {
-            continue;
+    QMediaDevices devices(&dialog);
+    auto refreshInputs = [&] {
+        const auto preferredId = microphones.currentIndex() >= 0 &&
+                microphones.currentIndex() < inputs.size()
+            ? inputs.at(microphones.currentIndex()).id()
+            : (physical_.isNull() ? QMediaDevices::defaultAudioInput().id() : physical_.id());
+        const QSignalBlocker blocker(&microphones);
+        microphones.clear();
+        inputs.clear();
+        for (const auto& device : QMediaDevices::audioInputs()) {
+            if (!isExternalCaptureEndpoint(device.id())) continue;
+            inputs.append(device);
+            microphones.addItem(device.description());
+            if (device.id() == preferredId) microphones.setCurrentIndex(static_cast<int>(inputs.size()) - 1);
         }
-        inputs.append(device);
-        microphones.addItem(device.description());
-        if (device.id() == preferred.id()) {
-            microphones.setCurrentIndex(static_cast<int>(inputs.size()) - 1);
-        }
-    }
+        microphones.setEnabled(!inputs.empty());
+        if (inputs.empty()) microphones.setPlaceholderText("No verified recording device found");
+    };
+    refreshInputs();
     layout.addRow("Microphone", &microphones);
     QLabel hint;
     hint.setWordWrap(true);
@@ -213,19 +234,40 @@ void Tray::setupAudio(bool manual) {
     buttons.button(QDialogButtonBox::Ok)->setText("Select");
     auto updateAvailability = [&] {
         const bool cable = !diagnostics_ && backend.currentData().toBool();
-        const bool available = diagnostics_ || endpointsFor(cable).available();
+        refreshInputs();
+        const auto pair = diagnostics_ ? NativeEndpoints{} : endpointsFor(cable);
+        const bool available = diagnostics_ || pair.available();
         if (cable && vbCable_) missingCable_ = !available && vbCableInstallation() == CableInstallation::Missing;
-        hint.setText(diagnostics_ ? "No output device will be opened and recording defaults are unchanged." :
-            cable ? (available ? "Select CABLE Output in Discord. Windows recording defaults are unchanged."
-                               : cableStatusMessage())
-                  : (available ? "Internal endpoints selected automatically; recording defaults are configured."
-                               : missingDriverMessage));
+        QString message = diagnostics_ ? QString("Diagnostics does not open a playback device.") :
+            cable ? (available ? "Playback: " + pair.render.description() +
+                "\nVirtual microphone: " + pair.capture.description() : cableStatusMessage())
+                  : (available ? QString("Internal audio endpoints detected.") : QString(missingDriverMessage));
+        if (inputs.empty()) message += "\nNo eligible recording device found. View detected devices for details.";
+        hint.setText(message);
         buttons.button(QDialogButtonBox::Ok)->setEnabled(!inputs.empty() && available);
     };
     QLabel support("<a href='https://vb-audio.com/Cable/'>Support the developer</a>");
     support.setOpenExternalLinks(true);
     support.setTextInteractionFlags(Qt::TextBrowserInteraction);
     layout.addRow(&support);
+    QPushButton rescan("Refresh audio devices");
+    QPushButton details("View detected devices");
+    QPushButton soundSettings("Open Windows Sound settings");
+    layout.addRow(&rescan);
+    layout.addRow(&details);
+    layout.addRow(&soundSettings);
+    connect(&soundSettings, &QPushButton::clicked, &dialog, [] { openSoundSettings(); });
+    connect(&rescan, &QPushButton::clicked, &dialog, updateAvailability);
+    connect(&devices, &QMediaDevices::audioInputsChanged, &dialog, updateAvailability);
+    connect(&devices, &QMediaDevices::audioOutputsChanged, &dialog, updateAvailability);
+    connect(&details, &QPushButton::clicked, &dialog, [&] {
+        QMessageBox report(QMessageBox::Information, "Detected audio devices",
+            "Windows audio endpoint discovery results:", QMessageBox::Ok, &dialog);
+        report.setDetailedText(audioEndpointReport());
+        auto* copy = report.addButton("Copy device report", QMessageBox::ActionRole);
+        report.exec();
+        if (report.clickedButton() == copy) QApplication::clipboard()->setText(audioEndpointReport());
+    });
     auto updateBackend = [&] {
         updateAvailability();
         support.setVisible(!diagnostics_ && backend.currentData().toBool());
