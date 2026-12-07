@@ -121,7 +121,7 @@ if(engine_.invalid())warning+="\nSome packets failed authentication or timing va
         : (configured ? "Internal virtual microphone configured." :
            "Internal audio active; virtual recording endpoint is not verified as default."))
         : (vbCable_ && missingCable_ ? "VB-CABLE is not installed. Click Audio configuration to set up."
-                                     : "Audio not configured. Click Audio configuration to set up."));
+                                     : (!notice_.isEmpty() ? QString{} : QString("Audio not configured. Click Audio configuration to set up."))));
 }tray_.setIcon(statusIcon(!engine_.audioReady()?QColor("#d25d5d"):!requested_?QColor("#999999"):joined&&peers>0?QColor("#55b886"):QColor("#e3b852")));tray_.setToolTip(status_->text());
     if (panel_.isVisible() && panel_.size() != oldSize)
         QTimer::singleShot(0, &panel_, [this] { if (panel_.isVisible()) positionPanel(); });

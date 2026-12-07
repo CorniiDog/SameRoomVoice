@@ -2,6 +2,7 @@
 
 #include <QAudioDevice>
 #include <QByteArray>
+#include <QString>
 
 namespace srv {
 
@@ -20,5 +21,6 @@ bool isVbCableRenderEndpoint(const QByteArray& endpointId);
 bool isOwnedEndpoint(const QByteArray& endpointId);
 bool isExternalCaptureEndpoint(const QByteArray& endpointId);
 bool isNativeRenderEndpoint(const QByteArray& endpointId);
+QString audioEndpointReport();
 
 } // namespace srv
