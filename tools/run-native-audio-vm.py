@@ -23,6 +23,55 @@ TEMPLATES = ROOT / "packaging/windows/vm-ci"
 def run(*args):
     subprocess.run([str(a) for a in args], check=True)
 
+def verify_guest_identity_and_resume(sock_path, vm, guest_uuid):
+    """Check QEMU's UUID and machine entry-point type while CPUs are paused.
+
+    Windows must still independently match the UUID in WMI with the marker
+    on read-only answer media; this host preflight cannot replace that guard.
+    """
+    deadline = time.monotonic() + 30
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(10)
+        while True:
+            try:
+                s.connect(str(sock_path))
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                if vm.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("QEMU exited or timed out before identity preflight")
+                time.sleep(0.1)
+        with s.makefile("rwb", buffering=0) as stream:
+            def response():
+                line = stream.readline()
+                if not line:
+                    raise RuntimeError("QMP disconnected during identity preflight")
+                return json.loads(line)
+
+            if "QMP" not in response():
+                raise RuntimeError("Missing QMP greeting")
+
+            def execute(command, arguments=None):
+                request = {"execute": command}
+                if arguments is not None:
+                    request["arguments"] = arguments
+                stream.write(json.dumps(request).encode() + b"\n")
+                while True:
+                    reply = response()
+                    if "error" in reply:
+                        raise RuntimeError(f"QMP {command}: {reply['error']}")
+                    if "return" in reply:
+                        return reply["return"]
+
+            execute("qmp_capabilities")
+            reported = execute("query-uuid")["UUID"]
+            entry_point = execute("qom-get", {
+                "path": "/machine", "property": "smbios-entry-point-type"})
+            if uuid.UUID(reported) != uuid.UUID(guest_uuid) or str(entry_point) != "32":
+                raise RuntimeError("QEMU UUID or SMBIOS entry point did not match expected configuration")
+            print("PASS: QEMU preflight UUID matches answer media; SMBIOS entry point=32", flush=True)
+            execute("cont")
+
+
 def screenshot(sock_path, output):
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
@@ -95,8 +144,13 @@ def main():
     kvm=os.access("/dev/kvm",os.R_OK|os.W_OK)
     accel="kvm" if kvm else "tcg,thread=multi"
     print("Guest acceleration:",accel,flush=True)
+    # QEMU 8.1/8.2 default to a 64-bit SMBIOS 3.x entry point. Windows
+    # booted by SeaBIOS may miss it entirely (upstream QEMU issue #2008),
+    # returning BOCHS/BXPC and no usable UUID. Use the compatible 32-bit
+    # entry point for this small isolated guest, not a relaxed identity guard.
+    machine = "pc,smbios-entry-point-type=32" if args.mode == "vbcable" else "pc"
     cmd=[
-        "qemu-system-x86_64","-machine","pc","-accel",accel,
+        "qemu-system-x86_64","-machine",machine,"-accel",accel,
         "-cpu","host" if kvm else "max","-smp","4","-m","6144",
         "-drive",f"file={disk},format=qcow2,if=ide,index=0",
         "-drive",f"file={iso},format=raw,if=ide,index=2,media=cdrom,readonly=on",
@@ -106,12 +160,15 @@ def main():
         "-no-user-config",
     ]
     if args.mode == "vbcable":
-        cmd.extend(["-smbios", "type=1,manufacturer=QEMU,product=SRV-VBCABLE-CI", "-uuid", guest_uuid])
+        cmd.extend(["-smbios", "type=1,manufacturer=QEMU,product=SRV-VBCABLE-CI",
+                    "-uuid", guest_uuid, "-S"])
     deadline=time.monotonic()+args.timeout
     with hostlog.open("wb") as log:
         vm=subprocess.Popen(cmd,stdout=log,stderr=subprocess.STDOUT)
         result=None
         try:
+            if args.mode == "vbcable":
+                verify_guest_identity_and_resume(qmp, vm, guest_uuid)
             position=0
             pending=""
             next_status=0

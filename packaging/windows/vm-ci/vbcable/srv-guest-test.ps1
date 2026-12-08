@@ -48,7 +48,7 @@ function Assert-DisposableGuest([string]$marker,[bool]$requireMedia) {
         $volume = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$drive'"
         $mediaOk = $null -ne $volume -and $volume.DriveType -eq 5 -and $volume.VolumeName -eq 'SRV_CI'
     }
-    Report "SRV_IDENTITY: computer=$env:COMPUTERNAME manufacturer=$($computer.Manufacturer) model=$($computer.Model) uuidMatches=$matchesUuid mediaMatches=$mediaOk markerPresent=$markerPresent"
+    Report "SRV_IDENTITY: computer=$env:COMPUTERNAME manufacturer=$($computer.Manufacturer) model=$($computer.Model) expectedUuidValid=$expectedValid actualUuidValid=$actualValid uuidMatches=$matchesUuid mediaMatches=$mediaOk markerPresent=$markerPresent"
     # A nonempty per-run SMBIOS UUID matching the marker on the host-created
     # read-only CD identifies the isolated guest. After reboot, the previously
     # verified marker copied to its disk must still match the same UUID.
