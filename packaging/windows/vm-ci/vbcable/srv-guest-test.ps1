@@ -19,11 +19,18 @@ function Probe([string]$arg,[string]$dir=$app,[bool]$strict=$true) {
     $probe = Join-Path $dir 'srv_native_audio_probe.exe'
     $stdout = Join-Path $work 'probe.stdout'
     $stderr = Join-Path $work 'probe.stderr'
+    Require (Test-Path -LiteralPath $probe -PathType Leaf) "Packaged probe missing: $probe"
     $p = Start-Process -FilePath $probe -WorkingDirectory $dir -ArgumentList $arg -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    Require ($p.WaitForExit(180000)) "Probe timed out: $arg"
-    foreach ($line in (Get-Content $stdout,$stderr)) { Report ([string]$line) }
-    Report "SRV_PROBE: $arg exit=$($p.ExitCode)"
-    if ($strict) { Require ($p.ExitCode -eq 0) "Probe failed: $arg" }
+    if (!$p.WaitForExit(180000)) {
+        try { $p.Kill() } catch {}
+        throw "Probe timed out: $arg"
+    }
+    $p.WaitForExit()
+    $exitCode = $p.ExitCode
+    $hex = '0x{0:X8}' -f $exitCode
+    Report "SRV_PROBE: $arg exit=$exitCode ($hex) stdoutBytes=$((Get-Item -LiteralPath $stdout).Length) stderrBytes=$((Get-Item -LiteralPath $stderr).Length)"
+    foreach ($line in (Get-Content -LiteralPath $stdout,$stderr)) { Report ([string]$line) }
+    if ($strict) { Require ($exitCode -eq 0) "Probe failed: $arg ($hex)" }
 }
 function DeviceReport {
     $report = Get-PnpDevice -Class Media,AudioEndpoint -ErrorAction SilentlyContinue |

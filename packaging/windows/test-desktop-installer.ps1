@@ -30,6 +30,15 @@ try {
     Require (Test-Path $key) 'Uninstall registration missing'
     Require ((Get-ItemProperty $run -Name $name).$name -like '*--startup') 'Startup must be selected by default on clean install'
     Require (!(Test-Path "$app/driver")) 'Native driver must not be in desktop package'
+    foreach ($name in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')) {
+        Require (Test-Path -LiteralPath (Join-Path $app $name) -PathType Leaf) "Installed runtime missing: $name"
+    }
+    $previousPath = $env:PATH
+    try {
+        $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+        $p = Start-Process -FilePath "$app/srv_native_audio_probe.exe" -WorkingDirectory $app -ArgumentList '--runtime-check' -Wait -PassThru
+        Require ($p.ExitCode -eq 0) ("Installed runtime check failed: 0x{0:X8}" -f $p.ExitCode)
+    } finally { $env:PATH = $previousPath }
     if ($RequireVbCable) {
         Push-Location $app
         try {

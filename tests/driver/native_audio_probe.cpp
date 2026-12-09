@@ -88,6 +88,10 @@ void verify(const std::vector<double>& expected,const std::vector<double>& got,c
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
+    if (app.arguments().contains("--runtime-check")) {
+        std::cout << "PASS: installed probe runtime started; Qt " << qVersion() << std::endl;
+        return 0;
+    }
     if (app.arguments().contains("--microphone-privacy-denied") ||
         app.arguments().contains("--microphone-privacy-not-denied")) {
         const bool denied = srv::microphonePrivacyDenied();
@@ -100,7 +104,10 @@ int main(int argc,char** argv) {
     }
     if (app.arguments().contains("--vbcable-present") ||
         app.arguments().contains("--vbcable-missing")) {
-        const auto state = srv::vbCableInstallation();
+        QString diagnostic;
+        const auto state = srv::vbCableInstallation(nullptr, &diagnostic);
+        if (!diagnostic.isEmpty())
+            std::cout << "VB-CABLE installation diagnostic: " << diagnostic.toStdString() << std::endl;
         const bool present = app.arguments().contains("--vbcable-present");
         std::cout << "VB-CABLE installation state: " <<
             (state == srv::CableInstallation::Present ? "Present" :

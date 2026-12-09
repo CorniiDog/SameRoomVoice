@@ -16,10 +16,18 @@ function Probe([string]$arg) {
     $probe = Join-Path $app 'srv_native_audio_probe.exe'
     $stdout = Join-Path $work 'probe-before.stdout'
     $stderr = Join-Path $work 'probe-before.stderr'
+    Require (Test-Path -LiteralPath $probe -PathType Leaf) "Packaged probe missing: $probe"
     $p = Start-Process -FilePath $probe -WorkingDirectory $app -ArgumentList $arg -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    Require ($p.WaitForExit(60000)) "Probe timed out: $arg"
-    foreach ($line in (Get-Content $stdout,$stderr)) { Report ([string]$line) }
-    Require ($p.ExitCode -eq 0) "Probe failed: $arg"
+    if (!$p.WaitForExit(60000)) {
+        try { $p.Kill() } catch {}
+        throw "Probe timed out: $arg"
+    }
+    $p.WaitForExit()
+    $exitCode = $p.ExitCode
+    $hex = '0x{0:X8}' -f $exitCode
+    Report "SRV_PROBE: $arg exit=$exitCode ($hex) stdoutBytes=$((Get-Item -LiteralPath $stdout).Length) stderrBytes=$((Get-Item -LiteralPath $stderr).Length)"
+    foreach ($line in (Get-Content -LiteralPath $stdout,$stderr)) { Report ([string]$line) }
+    Require ($exitCode -eq 0) "Probe failed: $arg ($hex)"
 }
 function Assert-DisposableGuest([string]$marker,[bool]$requireMedia) {
     $computer = Get-CimInstance Win32_ComputerSystem
@@ -72,6 +80,14 @@ try {
     Require ((Test-Path "$app\SameRoomVoice.exe") -and (Test-Path $key)) 'Desktop installation failed'
     Require ((Get-ItemProperty $run -Name $name).$name -like '*--startup') 'Default sign-in startup missing'
     Require (!(Test-Path "$app\driver")) 'Unexpected native-driver payload'
+    foreach ($name in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','Qt6Core.dll','Qt6Multimedia.dll','Qt6Network.dll','Qt6Widgets.dll')) {
+        $file = Join-Path $app $name
+        Require (Test-Path -LiteralPath $file -PathType Leaf) "Installed runtime dependency missing: $name"
+        Report "SRV_RUNTIME: $name version=$((Get-Item -LiteralPath $file).VersionInfo.FileVersion)"
+    }
+    # Distinguish process-loader failure from an actual PnP enumeration
+    # failure. Both must pass; no device query is skipped or mocked.
+    Probe '--runtime-check'
     Probe '--vbcable-missing'
     # Verify default startup, then opt out through the real installer before
     # reboot so that the background app cannot race with the transport probe.

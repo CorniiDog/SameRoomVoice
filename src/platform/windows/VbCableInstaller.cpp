@@ -31,15 +31,26 @@
 #endif
 
 namespace srv {
-CableInstallation vbCableInstallation(QString* deviceIdentity) {
+CableInstallation vbCableInstallation(QString* deviceIdentity, QString* diagnostic) {
     if (deviceIdentity) deviceIdentity->clear();
+    if (diagnostic) diagnostic->clear();
+    auto note = [diagnostic](const QString& message) {
+        if (diagnostic) {
+            if (!diagnostic->isEmpty()) *diagnostic += "; ";
+            *diagnostic += message;
+        }
+    };
 #ifdef _WIN32
     // GUID_DEVCLASS_MEDIA. Include non-present devices to avoid running the
     // vendor's setup in remove/repair mode on an existing installation.
     const GUID mediaClass{0x4d36e96c, 0xe325, 0x11ce,
                           {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
     const auto devices = SetupDiGetClassDevsW(&mediaClass, nullptr, nullptr, 0);
-    if (devices == INVALID_HANDLE_VALUE) return CableInstallation::Unknown;
+    if (devices == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        note(QString("SetupDiGetClassDevsW failed: %1").arg(static_cast<qulonglong>(error)));
+        return CableInstallation::Unknown;
+    }
     struct DeviceList {
         HDEVINFO handle;
         ~DeviceList() { SetupDiDestroyDeviceInfoList(handle); }
@@ -50,7 +61,13 @@ CableInstallation vbCableInstallation(QString* deviceIdentity) {
         SP_DEVINFO_DATA data{};
         data.cbSize = sizeof(data);
         if (!SetupDiEnumDeviceInfo(devices, i, &data)) {
-            if (GetLastError() != ERROR_NO_MORE_ITEMS) uncertain = true;
+            const auto error = GetLastError();
+            if (error != ERROR_NO_MORE_ITEMS) {
+                uncertain = true;
+                note(QString("SetupDiEnumDeviceInfo index %1 failed: %2").arg(static_cast<qulonglong>(i)).arg(static_cast<qulonglong>(error)));
+            } else {
+                note(QString("Enumerated %1 media devices").arg(static_cast<qulonglong>(i)));
+            }
             break;
         }
         std::array<wchar_t, 4096> ids{};
@@ -58,25 +75,40 @@ CableInstallation vbCableInstallation(QString* deviceIdentity) {
         if (!SetupDiGetDeviceRegistryPropertyW(devices, &data, SPDRP_HARDWAREID,
                 &type, reinterpret_cast<PBYTE>(ids.data()),
                 static_cast<DWORD>(sizeof(ids)), &bytes)) {
-            if (GetLastError() != ERROR_INVALID_DATA) uncertain = true;
+            const auto error = GetLastError();
+            if (error != ERROR_INVALID_DATA) {
+                uncertain = true;
+                note(QString("Media device %1 hardware IDs failed: %2").arg(static_cast<qulonglong>(i)).arg(static_cast<qulonglong>(error)));
+            }
             continue;
         }
         if (type != REG_MULTI_SZ || bytes > sizeof(ids) || bytes % sizeof(wchar_t)) {
             uncertain = true;
+            note(QString("Media device %1 hardware ID type/size invalid").arg(static_cast<qulonglong>(i)));
             continue;
         }
         const auto length = bytes / sizeof(wchar_t);
         for (size_t start = 0; start < length && ids[start];) {
             auto end = std::find(ids.begin() + start, ids.begin() + length, L'\0');
-            if (end == ids.begin() + length) { uncertain = true; break; }
+            if (end == ids.begin() + length) {
+                uncertain = true;
+                note(QString("Media device %1 unterminated hardware ID").arg(static_cast<qulonglong>(i)));
+                break;
+            }
             if (_wcsicmp(ids.data() + start, L"VBAudioVACWDM") == 0 ||
                 _wcsicmp(ids.data() + start, L"ROOT\\VBAudioVACWDM") == 0) {
                 std::array<wchar_t, 4096> instance{};
                 if (!SetupDiGetDeviceInstanceIdW(devices, &data, instance.data(),
-                        static_cast<DWORD>(instance.size()), nullptr)) return CableInstallation::Unknown;
-                const auto identity = QString::fromWCharArray(instance.data());
-                if (!foundIdentity.isEmpty() && foundIdentity != identity)
+                        static_cast<DWORD>(instance.size()), nullptr)) {
+                    const auto error = GetLastError();
+                    note(QString("Base cable instance ID failed: %1").arg(static_cast<qulonglong>(error)));
                     return CableInstallation::Unknown;
+                }
+                const auto identity = QString::fromWCharArray(instance.data());
+                if (!foundIdentity.isEmpty() && foundIdentity != identity) {
+                    note("Multiple base cable device instances");
+                    return CableInstallation::Unknown;
+                }
                 foundIdentity = identity;
             }
             start = static_cast<size_t>(end - ids.begin()) + 1;
