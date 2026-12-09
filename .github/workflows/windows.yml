@@ -60,6 +60,8 @@ jobs:
     if: ${{ !cancelled() && (needs.artifact-cleanup.result == 'success' || needs.artifact-cleanup.result == 'skipped') }}
     runs-on: windows-2022
     timeout-minutes: 30
+    outputs:
+      candidate-ready: ${{ steps.candidate.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -168,10 +170,6 @@ jobs:
         if: "!inputs.native_lab"
         shell: pwsh
         run: ./packaging/windows/validate-vbcable-guest-scripts.ps1
-      - name: Real VB-CABLE integration with disposable account capture consent
-        if: "!inputs.native_lab"
-        shell: pwsh
-        run: ./packaging/windows/test-vbcable-integration.ps1
       - name: Build and test regular Windows installer
         if: "!inputs.native_lab"
         shell: pwsh
@@ -184,6 +182,7 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  Setup-SameRoomVoice.exe" | Set-Content -Encoding ascii 'out/desktop/SHA256SUMS.txt'
       - uses: actions/upload-artifact@v6
+        id: candidate
         if: "!inputs.native_lab"
         with:
           name: srv-CI-only-unvalidated-installer
@@ -192,6 +191,10 @@ jobs:
             out/desktop/SHA256SUMS.txt
           retention-days: 1
           if-no-files-found: error
+      - name: Real VB-CABLE integration with disposable account capture consent
+        if: "!inputs.native_lab"
+        shell: pwsh
+        run: ./packaging/windows/test-vbcable-integration.ps1
       - uses: actions/upload-artifact@v6
         if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.native_lab
         with:
@@ -296,7 +299,10 @@ jobs:
 
   vbcable-vm:
     needs: windows
-    if: ${{ !cancelled() && needs.windows.result == 'success' && !inputs.native_lab }}
+    # The exact candidate was built, packaged, hashed and uploaded before
+    # the hosted audio test. Independently test it even if hosted audio fails.
+    # Both jobs still MUST pass integration-required and publish-windows.
+    if: ${{ !cancelled() && needs.windows.outputs.candidate-ready == 'true' && !inputs.native_lab }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

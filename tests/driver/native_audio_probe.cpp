@@ -7,6 +7,8 @@
 #include <QAudioSource>
 #include <QAudioSink>
 #include <QAudioFormat>
+#include <QBuffer>
+#include "PcmRoundTripCheck.hpp"
 #include "platform/windows/AudioFormats.hpp"
 #include <bit>
 #include <QIODevice>
@@ -21,7 +23,7 @@
 #include <vector>
 
 namespace {
-constexpr int rate=48000, channels=2, frames=rate*5;
+constexpr int rate=srv::probe::rate, channels=2, frames=rate*5;
 void check(bool ok,const char* message) { if(!ok) throw std::runtime_error(message); }
 void pump() { QCoreApplication::processEvents(); QThread::msleep(2); }
 QAudioFormat format() {
@@ -67,41 +69,18 @@ struct Signal {
         }
     }
 };
-struct Match { int offset=-1; double correlation=-1, gain=0; };
-Match match(const std::vector<double>& expected,const std::vector<double>& got,
-            int sourceStart,int lower,int upper) {
-    constexpr int span=rate/5, decimation=12;
-    lower=std::max(0,lower);
-    upper=std::min(upper,static_cast<int>(got.size())-span);
-    Match best;
-    auto evaluate=[&](int pos) {
-        double aa=0,bb=0,ab=0;
-        for(int j=0;j<span;j+=decimation) {
-            const double a=expected[sourceStart+j],b=got[pos+j];
-            aa+=a*a; bb+=b*b; ab+=a*b;
-        }
-        const auto corr=aa>0 && bb>1e-12 ? ab/std::sqrt(aa*bb) : -1.;
-        if(corr>best.correlation) best={pos,corr,std::sqrt(bb/aa)};
-    };
-    for(int pos=lower;pos<=upper;pos+=8) evaluate(pos);
-    if(best.offset>=0) {
-        const auto center=best.offset;
-        for(int pos=std::max(lower,center-8);pos<=std::min(upper,center+8);++pos)
-            evaluate(pos);
-    }
-    return best;
-}
 void verify(const std::vector<double>& expected,const std::vector<double>& got,const char* channel) {
     int last=-1;
     for(int second=1;second<=3;++second) {
         const int start=second*rate;
-        const auto m=match(expected,got,start,last<0?0:last+rate-rate/5,
+        const auto m=srv::probe::match(expected,got,start,last<0?0:last+rate-rate/5,
             last<0?static_cast<int>(got.size()):last+rate+rate/5);
         std::cout<<channel<<" source second "<<second<<": match frame "<<m.offset
                  <<", correlation "<<m.correlation<<", RMS ratio "<<m.gain<<std::endl;
-        check(m.offset>=0 && m.correlation>=.90 && m.gain>=.70 && m.gain<=1.30,
-              "PCM round trip correlation or amplitude failure");
-        if(last>=0) check(std::abs(m.offset-last-rate)<=rate/50,
+        if (last >= 0)
+            std::cout << channel << " window offset change: " << m.offset-last-rate << " frames\n";
+        check(srv::probe::valid(m), "PCM round trip correlation or amplitude failure");
+        if(last>=0) check(srv::probe::continuous(last,m.offset),
                          "excessive sample discontinuity between matched windows");
         last=m.offset;
     }
@@ -152,46 +131,89 @@ int main(int argc,char** argv) {
                  <<"; capture format: "<<captureFmt.sampleRate()<<" Hz, "<<captureFmt.channelCount()
                  <<" channels, sampleFormat="<<static_cast<int>(captureFmt.sampleFormat())<<std::endl;
         Signal signal(renderFmt,renderFmt.channelCount()==1 || captureFmt.channelCount()==1);
+        // The complete deterministic signal is already available. Let Qt's
+        // Windows audio backend pull directly from memory and prefill its
+        // render buffer before it starts, instead of artificially throttling
+        // the producer to 10 ms per polling iteration.
+        QByteArray captured;
+        captured.reserve(rate*inBytes*12);
+        QBuffer captureBuffer(&captured), playbackBuffer(&signal.bytes);
+        check(captureBuffer.open(QIODevice::WriteOnly) && playbackBuffer.open(QIODevice::ReadOnly),
+              "could not open bounded in-memory PCM buffers");
         QAudioSource source(endpoints.capture,captureFmt);
         QAudioSink sink(endpoints.render,renderFmt);
-        source.setBufferSize(rate*inBytes/10);
-        sink.setBufferSize(rate*outBytes/25);
-        auto* in=source.start();
-        check(in && source.error()==QAudio::NoError,"capture start failed");
-        QByteArray captured;
-        auto read=[&] {
-            captured+=in->readAll();
+        const int captureMs=vbCable?250:100, renderMs=vbCable?250:40;
+        source.setBufferSize(rate*inBytes*captureMs/1000);
+        sink.setBufferSize(rate*outBytes*renderMs/1000);
+        QElapsedTimer timing;
+        timing.start();
+        qint64 previousPoll=timing.nsecsElapsed(), maxPollGap=0;
+        int captureErrors=0, renderErrors=0, prematureIdle=0;
+        auto observe=[&] {
+            const auto now=timing.nsecsElapsed();
+            maxPollGap=std::max(maxPollGap, now-previousPoll);
+            previousPoll=now;
             check(captured.size()<=rate*inBytes*12,"capture buffer exceeded test bound");
-            check(source.error()==QAudio::NoError && source.state()!=QAudio::StoppedState,
-                  "capture stopped");
         };
+        QObject::connect(&source, &QAudioSource::stateChanged, &app, [&](QAudio::State state) {
+            if (source.error()!=QAudio::NoError) ++captureErrors;
+            std::cout << "Capture state=" << static_cast<int>(state)
+                      << " error=" << static_cast<int>(source.error())
+                      << " frames=" << captured.size()/inBytes
+                      << " time_ms=" << timing.elapsed() << std::endl;
+        });
+        QObject::connect(&sink, &QAudioSink::stateChanged, &app, [&](QAudio::State state) {
+            if (sink.error()!=QAudio::NoError) ++renderErrors;
+            if (state==QAudio::IdleState && !playbackBuffer.atEnd()) ++prematureIdle;
+            std::cout << "Render state=" << static_cast<int>(state)
+                      << " error=" << static_cast<int>(sink.error())
+                      << " supplied_frames=" << playbackBuffer.pos()/outBytes
+                      << " time_ms=" << timing.elapsed() << std::endl;
+        });
+        auto report=[&] {
+            std::cout << "PCM timing: max event pump gap_ms=" << maxPollGap/1000000.0
+                      << " requested capture/render ms=" << captureMs << "/" << renderMs
+                      << " reported buffer frames=" << source.bufferSize()/inBytes
+                      << "/" << sink.bufferSize()/outBytes
+                      << " supplied_frames=" << playbackBuffer.pos()/outBytes
+                      << " captured_frames=" << captured.size()/inBytes
+                      << " render_processed_us=" << sink.processedUSecs()
+                      << " capture_processed_us=" << source.processedUSecs()
+                      << " premature_render_idle=" << prematureIdle
+                      << " capture_errors=" << captureErrors << " render_errors=" << renderErrors
+                      << std::endl;
+        };
+        source.start(&captureBuffer);
+        if (source.error()!=QAudio::NoError || source.state()==QAudio::StoppedState) {
+            report(); throw std::runtime_error("capture start failed");
+        }
         wait.restart();
-        while(wait.elapsed()<150){pump();read();}
-        auto* out=sink.start();
-        check(out && sink.error()==QAudio::NoError,"render start failed");
-        qint64 written=0;
-        qint64 finishedAt=-1;
+        while(wait.elapsed()<150){pump();observe();}
+        sink.start(&playbackBuffer);
+        if (sink.error()!=QAudio::NoError || sink.state()==QAudio::StoppedState) {
+            report(); throw std::runtime_error("render start failed");
+        }
+        qint64 drainedAt=-1;
         wait.restart();
         while(wait.elapsed()<10000) {
-            pump(); read();
-            if(written<signal.bytes.size()) {
-                const qint64 available=std::min<qint64>({sink.bytesFree(),signal.bytes.size()-written,
-                                                rate*outBytes/100});
-                const qint64 n=available-available%outBytes;
-                if(n>0) {
-                    const auto count=out->write(signal.bytes.constData()+written,n);
-                    check(count>=0,"render write failed");
-                    written+=count;
-                }
-                check(sink.error()==QAudio::NoError && sink.state()!=QAudio::StoppedState,
-                      "render stopped");
-            } else {
-                if(finishedAt<0) finishedAt=wait.elapsed();
-                if(wait.elapsed()-finishedAt>400) break;
+            pump(); observe();
+            if (source.error()!=QAudio::NoError || source.state()==QAudio::StoppedState ||
+                sink.error()!=QAudio::NoError || sink.state()==QAudio::StoppedState ||
+                captureErrors || renderErrors || prematureIdle) {
+                report(); throw std::runtime_error("PCM transport stopped or underrun before completion");
+            }
+            // Qt reports Idle only after the preloaded data has drained from
+            // the render client. Keep capture active for the cable's tail.
+            if (playbackBuffer.atEnd() && sink.state()==QAudio::IdleState) {
+                if (drainedAt<0) drainedAt=wait.elapsed();
+                if (wait.elapsed()-drainedAt>=500) break;
             }
         }
+        report();
+        const bool complete=playbackBuffer.atEnd() && drainedAt>=0 && wait.elapsed()-drainedAt>=500;
         sink.stop(); source.stop();
-        check(written==signal.bytes.size(),"timed out sending PCM");
+        captureBuffer.close(); playbackBuffer.close();
+        check(complete,"timed out sending and draining PCM");
         check(captured.size()%inBytes==0 && captured.size()>=rate*inBytes*4,
               "insufficient or misaligned capture");
         std::vector<double> left,right;
