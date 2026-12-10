@@ -122,6 +122,7 @@ def main():
         shutil.copyfile(archive, payload/"vendor.zip")
         templates = TEMPLATES/"vbcable"
         shutil.copyfile(TEMPLATES.parent/"ci-capture-consent.ps1", payload/"ci-capture-consent.ps1")
+        shutil.copyfile(templates/"srv-guest-process.ps1", payload/"srv-guest-process.ps1")
     for name in ("srv-guest-bootstrap.ps1","srv-guest-test.ps1"):
         shutil.copyfile(templates/name,payload/name)
     guest_uuid = str(uuid.uuid4())

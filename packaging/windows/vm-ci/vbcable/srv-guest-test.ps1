@@ -11,26 +11,19 @@ function Report([string]$message) {
 }
 function Require($condition,$message) { if (!$condition) { throw $message } }
 function Run-Installer([string]$file,[string[]]$options,[int]$timeout=120) {
-    $process = Start-Process -FilePath $file -WorkingDirectory (Split-Path -Parent $file) -ArgumentList $options -PassThru
-    Require ($process.WaitForExit($timeout*1000)) "Installer timed out: $file"
-    Require ($process.ExitCode -eq 0) "Installer exit code $($process.ExitCode): $file"
+    $result = Invoke-SrvGuestProcess -File $file -Arguments ($options -join ' ') -WorkingDirectory (Split-Path -Parent $file) -TimeoutMs ($timeout*1000)
+    Report "SRV_INSTALLER: $(Split-Path -Leaf $file) exit=$($result.ExitCode) ($($result.HexCode))"
+    Require ($result.ExitCode -eq 0) "Installer failed: $file ($($result.HexCode))"
 }
 function Probe([string]$arg,[string]$dir=$app,[bool]$strict=$true) {
     $probe = Join-Path $dir 'srv_native_audio_probe.exe'
-    $stdout = Join-Path $work 'probe.stdout'
-    $stderr = Join-Path $work 'probe.stderr'
     Require (Test-Path -LiteralPath $probe -PathType Leaf) "Packaged probe missing: $probe"
-    $p = Start-Process -FilePath $probe -WorkingDirectory $dir -ArgumentList $arg -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    if (!$p.WaitForExit(180000)) {
-        try { $p.Kill() } catch {}
-        throw "Probe timed out: $arg"
+    $result = Invoke-SrvGuestProcess -File $probe -Arguments $arg -WorkingDirectory $dir -TimeoutMs 180000 -Capture
+    Report "SRV_PROBE: $arg exit=$($result.ExitCode) ($($result.HexCode)) stdoutChars=$($result.Stdout.Length) stderrChars=$($result.Stderr.Length)"
+    foreach ($output in @($result.Stdout,$result.Stderr)) {
+        foreach ($line in ($output -split '\r?\n')) { if ($line.Length) { Report ([string]$line) } }
     }
-    $p.WaitForExit()
-    $exitCode = $p.ExitCode
-    $hex = '0x{0:X8}' -f $exitCode
-    Report "SRV_PROBE: $arg exit=$exitCode ($hex) stdoutBytes=$((Get-Item -LiteralPath $stdout).Length) stderrBytes=$((Get-Item -LiteralPath $stderr).Length)"
-    foreach ($line in (Get-Content -LiteralPath $stdout,$stderr)) { Report ([string]$line) }
-    if ($strict) { Require ($exitCode -eq 0) "Probe failed: $arg ($hex)" }
+    if ($strict) { Require ($result.ExitCode -eq 0) "Probe failed: $arg ($($result.HexCode))" }
 }
 function DeviceReport {
     $report = Get-PnpDevice -Class Media,AudioEndpoint -ErrorAction SilentlyContinue |
@@ -66,6 +59,7 @@ $consent = @()
 try {
     Assert-DisposableGuest "$work\SRV-DISPOSABLE-GUEST.txt" $false
     $verifiedGuest = $true
+    . "$work\srv-guest-process.ps1"
     . "$work\ci-capture-consent.ps1"
     Unregister-ScheduledTask -TaskName 'SRV-DisposableAudioTest' -Confirm:$false
     $before = [long](Get-Content -LiteralPath "$work\before-boot.txt")

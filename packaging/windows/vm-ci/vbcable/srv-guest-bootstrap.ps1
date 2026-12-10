@@ -7,27 +7,20 @@ function Report([string]$message) {
 }
 function Require($condition, $message) { if (!$condition) { throw $message } }
 function Run-Installer([string]$file,[string[]]$options,[int]$timeout=120) {
-    $process = Start-Process -FilePath $file -WorkingDirectory (Split-Path -Parent $file) -ArgumentList $options -PassThru
-    Require ($process.WaitForExit($timeout*1000)) "Installer timed out: $file"
-    Require ($process.ExitCode -in @(0,3010)) "Installer exit code $($process.ExitCode): $file"
+    $result = Invoke-SrvGuestProcess -File $file -Arguments ($options -join ' ') -WorkingDirectory (Split-Path -Parent $file) -TimeoutMs ($timeout*1000)
+    Report "SRV_INSTALLER: $(Split-Path -Leaf $file) exit=$($result.ExitCode) ($($result.HexCode))"
+    Require ($result.ExitCode -in @(0,3010)) "Installer failed: $file ($($result.HexCode))"
 }
 function Probe([string]$arg) {
-    $app = Join-Path $env:LOCALAPPDATA 'Programs\SameRoomVoice'
-    $probe = Join-Path $app 'srv_native_audio_probe.exe'
-    $stdout = Join-Path $work 'probe-before.stdout'
-    $stderr = Join-Path $work 'probe-before.stderr'
+    $dir = Join-Path $env:LOCALAPPDATA 'Programs\SameRoomVoice'
+    $probe = Join-Path $dir 'srv_native_audio_probe.exe'
     Require (Test-Path -LiteralPath $probe -PathType Leaf) "Packaged probe missing: $probe"
-    $p = Start-Process -FilePath $probe -WorkingDirectory $app -ArgumentList $arg -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    if (!$p.WaitForExit(60000)) {
-        try { $p.Kill() } catch {}
-        throw "Probe timed out: $arg"
+    $result = Invoke-SrvGuestProcess -File $probe -Arguments $arg -WorkingDirectory $dir -TimeoutMs 60000 -Capture
+    Report "SRV_PROBE: $arg exit=$($result.ExitCode) ($($result.HexCode)) stdoutChars=$($result.Stdout.Length) stderrChars=$($result.Stderr.Length)"
+    foreach ($output in @($result.Stdout,$result.Stderr)) {
+        foreach ($line in ($output -split '\r?\n')) { if ($line.Length) { Report ([string]$line) } }
     }
-    $p.WaitForExit()
-    $exitCode = $p.ExitCode
-    $hex = '0x{0:X8}' -f $exitCode
-    Report "SRV_PROBE: $arg exit=$exitCode ($hex) stdoutBytes=$((Get-Item -LiteralPath $stdout).Length) stderrBytes=$((Get-Item -LiteralPath $stderr).Length)"
-    foreach ($line in (Get-Content -LiteralPath $stdout,$stderr)) { Report ([string]$line) }
-    Require ($exitCode -eq 0) "Probe failed: $arg ($hex)"
+    Require ($result.ExitCode -eq 0) "Probe failed: $arg ($($result.HexCode))"
 }
 function Assert-DisposableGuest([string]$marker,[bool]$requireMedia) {
     $computer = Get-CimInstance Win32_ComputerSystem
@@ -56,10 +49,11 @@ $verifiedGuest = $false
 try {
     Assert-DisposableGuest "$PSScriptRoot\SRV-DISPOSABLE-GUEST.txt" $true
     $verifiedGuest = $true
+    . "$PSScriptRoot\srv-guest-process.ps1"
     Require (!(Test-Path $work)) 'Guest work directory already exists'
     New-Item -ItemType Directory -Path $work | Out-Null
     Copy-Item "$PSScriptRoot\package" "$work\package" -Recurse
-    Copy-Item "$PSScriptRoot\srv-guest-test.ps1","$PSScriptRoot\SRV-DISPOSABLE-GUEST.txt","$PSScriptRoot\vendor.zip","$PSScriptRoot\ci-capture-consent.ps1" $work
+    Copy-Item "$PSScriptRoot\srv-guest-test.ps1","$PSScriptRoot\SRV-DISPOSABLE-GUEST.txt","$PSScriptRoot\vendor.zip","$PSScriptRoot\ci-capture-consent.ps1","$PSScriptRoot\srv-guest-process.ps1" $work
     $package = Join-Path $work 'package'
     $manifest = @(Get-Content "$package\SHA256SUMS.txt")
     Require ($manifest.Count -eq 1 -and $manifest[0] -match '^([A-Fa-f0-9]{64})  Setup-SameRoomVoice\.exe$') 'Unexpected candidate manifest'
@@ -80,10 +74,10 @@ try {
     Require ((Test-Path "$app\SameRoomVoice.exe") -and (Test-Path $key)) 'Desktop installation failed'
     Require ((Get-ItemProperty $run -Name $name).$name -like '*--startup') 'Default sign-in startup missing'
     Require (!(Test-Path "$app\driver")) 'Unexpected native-driver payload'
-    foreach ($name in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','Qt6Core.dll','Qt6Multimedia.dll','Qt6Network.dll','Qt6Widgets.dll')) {
-        $file = Join-Path $app $name
-        Require (Test-Path -LiteralPath $file -PathType Leaf) "Installed runtime dependency missing: $name"
-        Report "SRV_RUNTIME: $name version=$((Get-Item -LiteralPath $file).VersionInfo.FileVersion)"
+    foreach ($dllName in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','Qt6Core.dll','Qt6Multimedia.dll','Qt6Network.dll','Qt6Widgets.dll')) {
+        $file = Join-Path $app $dllName
+        Require (Test-Path -LiteralPath $file -PathType Leaf) "Installed runtime dependency missing: $dllName"
+        Report "SRV_RUNTIME: $dllName version=$((Get-Item -LiteralPath $file).VersionInfo.FileVersion)"
     }
     # Distinguish process-loader failure from an actual PnP enumeration
     # failure. Both must pass; no device query is skipped or mocked.

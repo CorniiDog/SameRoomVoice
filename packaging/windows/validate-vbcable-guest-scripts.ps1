@@ -64,3 +64,62 @@ Test-Guard $id $id $true 5 'WRONG' $true $false
 Test-Guard $id $id $true 3 'guest-disk' $false $true
 Test-Guard $id $other $true 3 'guest-disk' $false $false
 Write-Host 'PASS: all nine isolated guest identity cases'
+
+
+# Exercise the actual shared process helper on harmless local subprocesses.
+# Neither complete guest script is executed; no guest services/registry/
+# installers/reboot operations can run on the hosted Windows test machine.
+$processFile = Join-Path $folder 'srv-guest-process.ps1'
+$tokens = $null
+$errors = $null
+$processAst = [System.Management.Automation.Language.Parser]::ParseFile($processFile,[ref]$tokens,[ref]$errors)
+if ($errors.Count) { $errors | Format-List; throw 'Guest process helper parser errors' }
+$definitions = @($processAst.EndBlock.Statements)
+if ($definitions.Count -ne 1 -or
+    $definitions[0] -isnot [System.Management.Automation.Language.FunctionDefinitionAst] -or
+    $definitions[0].Name -ne 'Invoke-SrvGuestProcess') {
+    throw 'Unexpected top-level actions in guest process helper'
+}
+. ([scriptblock]::Create($definitions[0].Extent.Text))
+function Check-ProcessResult($result,[int]$expected) {
+    if ($result.ExitCode -isnot [int] -or $result.ExitCode -ne $expected -or
+        $result.HexCode -ne ('0x{0:X8}' -f $expected)) {
+        throw "Invalid process result: expected $expected, received $($result.ExitCode) / $($result.HexCode)"
+    }
+}
+$cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+$cwd = $env:RUNNER_TEMP
+if (!$cwd) { $cwd = [IO.Path]::GetTempPath() }
+foreach ($i in 1..12) {
+    $r = Invoke-SrvGuestProcess -File $cmd -Arguments '/d /c exit /b 0' -WorkingDirectory $cwd -TimeoutMs 10000 -Capture
+    Check-ProcessResult $r 0
+}
+$r = Invoke-SrvGuestProcess -File $cmd -Arguments '/d /c exit /b 7' -WorkingDirectory $cwd -TimeoutMs 10000 -Capture
+Check-ProcessResult $r 7
+$r = Invoke-SrvGuestProcess -File $cmd -Arguments '/d /c exit /b 3010' -WorkingDirectory $cwd -TimeoutMs 10000
+Check-ProcessResult $r 3010
+$r = Invoke-SrvGuestProcess -File $cmd -Arguments '/d /c exit /b -1073741515' -WorkingDirectory $cwd -TimeoutMs 10000 -Capture
+Check-ProcessResult $r -1073741515
+$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$source = '[Console]::Out.Write("o"*131072); [Console]::Error.Write("e"*131072); exit 9'
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($source))
+$r = Invoke-SrvGuestProcess -File $ps -Arguments "-NoProfile -NonInteractive -EncodedCommand $encoded" -WorkingDirectory $cwd -TimeoutMs 20000 -Capture
+Check-ProcessResult $r 9
+if ($r.Stdout.Length -ne 131072 -or $r.Stderr.Length -ne 131072) { throw 'Concurrent output capture truncated' }
+$source = 'Start-Sleep -Seconds 30; exit 0'
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($source))
+$timedOut = $false
+try {
+    $null = Invoke-SrvGuestProcess -File $ps -Arguments "-NoProfile -NonInteractive -EncodedCommand $encoded" -WorkingDirectory $cwd -TimeoutMs 1000 -Capture
+} catch {
+    if ($_.Exception.Message -notlike 'Process timed out:*') { throw }
+    $timedOut = $true
+}
+if (!$timedOut) { throw 'Timed-out process accepted' }
+$failedStart = $false
+try {
+    $missing = Join-Path $cwd ('srv-no-such-process-' + [guid]::NewGuid().ToString() + '.exe')
+    $null = Invoke-SrvGuestProcess -File $missing -WorkingDirectory $cwd -TimeoutMs 1000 -Capture
+} catch { $failedStart = $true }
+if (!$failedStart) { throw 'Failed process launch accepted' }
+Write-Host 'PASS: process runner fast exits, nonzero/NTSTATUS exits, installer reboot code, dual-stream capture, timeout and failed launch'

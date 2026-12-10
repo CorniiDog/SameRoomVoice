@@ -391,3 +391,7 @@ Run 48105565576 received the correct VB-CABLE pair and captured audio, but secon
 ### Clean guest runtime deployment
 
 Run 48258156667 passed hosted transport (all six correlation scores 1), all C++/guest parser fixtures, and QEMU/guest identity, but stopped at installed --vbcable-missing with no program output. Build warned VCINSTALLDIR missing. Explicitly deploy licensed x64 Microsoft.VC143.CRT files from the VS2022 redistributable directory beside app binaries, verify imports and installed CRT presence, run a packaged runtime smoke test with system-only PATH, and log guest probe exit codes in decimal/hex and SetupAPI diagnostics. Do not assume the loader hypothesis is proven until clean guest succeeds; preserve exact PnP absence/presence rules, signing and real PCM gates.
+
+### Guest process exit-code reliability
+
+Run 48362980550 installed app-local CRTs and ran the actual guest --runtime-check successfully, but the redirected Start-Process object returned null ExitCode. Use a shared .NET Process runner owning the original process handle, bounded wait and concurrent output drain, require a real integer code (never cast null to zero), report hex status, and use it for both guest scripts' probes and installers. Preflight both PowerShell versions with real benign fast exits, errors, negative code, large output, timeouts and launch failure. Do not overwrite the saved startup registry value name in the DLL loop. Preserve first-action guest guards, real absence/presence/PCM/reboot tests and mandatory release gates.
