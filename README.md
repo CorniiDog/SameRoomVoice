@@ -120,3 +120,5 @@ The native driver source is retained. Developers can manually dispatch the Windo
 GitHub Actions builds and tests the project. A successful compile does not establish real-world audio or driver safety. Downloadable artifacts are temporary; successful main builds prune superseded packages (see the [cleanup policy implementation](tools/cleanup-action-artifacts.py)).
 
 The installer checks **Start SameRoomVoice when I sign in** by default on a clean installation. You can uncheck it or disable it later in Windows Startup Apps.
+
+During guided VB-CABLE setup, **Keep my previous Windows speaker / playback defaults** is checked by default. SameRoomVoice saves existing playback defaults and attempts to restore them if setup changes them to VB-CABLE. Choose Restart Windows (after saving work) or Restart later. A one-time post-reboot check runs on the next normal launch within 24 hours. No forced restart or default speaker guess is used.

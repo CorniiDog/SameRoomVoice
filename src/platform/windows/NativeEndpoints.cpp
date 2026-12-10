@@ -265,11 +265,23 @@ NativeEndpoints findVbCableEndpoints() {
         if (!result.capture.isNull()) return {};
         result.capture = input;
     }
+    QList<QAudioDevice> renderCandidates;
     for (const auto& output : QMediaDevices::audioOutputs()) {
-        if (!isVbCableRenderEndpoint(output.id())) continue;
+        if (isVbCableRenderEndpoint(output.id())) renderCandidates.append(output);
+    }
+    // Real Pack46 exposes TWO render devices. Prefer its standard stereo
+    // endpoint, not the auxiliary multichannel endpoint. Identity was
+    // checked above; display names alone never authorize playback.
+    for (const auto& output : renderCandidates) {
+        if (!standardCableEndpoint(output.description(), true)) continue;
         if (!result.render.isNull()) return {};
         result.render = output;
     }
+    // A single renamed verified endpoint may still be usable, but do not
+    // silently choose the known auxiliary multichannel endpoint.
+    if (result.render.isNull() && renderCandidates.size() == 1 &&
+        !renderCandidates.first().description().startsWith("CABLE In 16", Qt::CaseInsensitive))
+        result.render = renderCandidates.first();
 #endif
     return result.available() ? result : NativeEndpoints{};
 }
