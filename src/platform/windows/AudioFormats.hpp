@@ -1,7 +1,16 @@
 #pragma once
 #include <QAudioDevice>
 #include <QAudioFormat>
+#include <QtGlobal>
+#include "platform/windows/CaptureBufferPolicy.hpp"
 namespace srv {
+inline qsizetype windowsCaptureBufferRequest(qsizetype desiredBytes) {
+#ifdef Q_OS_WIN
+    return static_cast<qsizetype>(captureBufferRequest(desiredBytes, true, QT_VERSION));
+#else
+    return desiredBytes;
+#endif
+}
 inline QAudioFormat inputFormatFor(const QAudioDevice& device, int sampleRate) {
     QAudioFormat format;
     format.setSampleRate(sampleRate);

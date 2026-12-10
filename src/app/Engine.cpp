@@ -133,7 +133,9 @@ public:
             return;
         }
         source = new QAudioSource(input, inFmt, this);
-        source->setBufferSize(4 * blockSize * inFmt.bytesPerFrame());
+        // Preserve the intended 40 ms input buffer on pinned Windows Qt.
+        // This corrects the units error in Qt 6.8.3, not the DSP block size.
+        source->setBufferSize(windowsCaptureBufferRequest(4 * blockSize * inFmt.bytesPerFrame()));
         in = source->start();
         if (!diagnostics) {
             sink = new QAudioSink(output, outFmt, this);
